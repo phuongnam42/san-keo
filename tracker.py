@@ -273,53 +273,313 @@ def run_watchlist(page):
         except Exception as e:
             print(f"❌ Lỗi quét {item['url']}: {e}")
 
-def run_radar():
-    """Luồng 2: Radar tự quét tin rao mới theo từ khóa trên Chợ Tốt"""
+def _is_deal_seen(deal_url: str) -> bool:
+    seen = supabase.table("seen_deals").select("deal_url").eq("deal_url", deal_url).execute().data
+    return bool(seen)
+
+
+def _record_seen_deal(
+    deal_url: str,
+    title: str | None = None,
+    price: int | None = None,
+    original_price: int | None = None,
+    discount_percent: int | None = None,
+    source: str | None = None,
+    image_url: str | None = None,
+):
+    payload: dict = {"deal_url": deal_url}
+    if title:
+        payload["title"] = title
+    if price is not None:
+        payload["price"] = price
+    if original_price is not None:
+        payload["original_price"] = original_price
+    if discount_percent is not None:
+        payload["discount_percent"] = discount_percent
+    if source:
+        payload["source"] = source
+    if image_url:
+        payload["image_url"] = image_url
+
+    try:
+        supabase.table("seen_deals").insert(payload).execute()
+    except Exception:
+        # Fallback khi bảng seen_deals chỉ có cột deal_url tối giản
+        supabase.table("seen_deals").insert({"deal_url": deal_url}).execute()
+
+
+def scrape_deals_from_page(page, url: str) -> list[dict]:
+    """Quét danh sách thẻ sản phẩm (Tên, Giá bán, Giá gốc, % giảm, Ảnh, Link) trên trang khuyến mãi/tìm kiếm."""
+    page.goto(url, wait_until="domcontentloaded", timeout=35000)
+    page.wait_for_timeout(3000)
+    page.evaluate("window.scrollTo(0, Math.min(document.body.scrollHeight, 1600))")
+    page.wait_for_timeout(1200)
+
+    raw_cards = page.evaluate("""() => {
+        const cardSelectors = [
+            'li.item', '.listproduct li.item', '.flashsale-item', '.item-product',
+            '.product-info-container', '.product-item', '.cate-pro-short li',
+            'li.product', '.products .product', '.product-small',
+            '[class*="product-card"]', '[class*="deal-item"]'
+        ];
+        const cards = new Set();
+        for (const sel of cardSelectors) {
+            document.querySelectorAll(sel).forEach(el => cards.add(el));
+        }
+
+        const results = [];
+        const seenUrls = new Set();
+
+        for (const card of cards) {
+            const linkEl = card.querySelector('a[href]');
+            if (!linkEl) continue;
+            const href = linkEl.href;
+            if (!href || href.startsWith('javascript:') || seenUrls.has(href)) continue;
+
+            const titleEl = card.querySelector('h3, h2, .product__name, .woocommerce-loop-product__title, .name, [class*="name"], [class*="title"]');
+            const title = (titleEl?.innerText || linkEl.getAttribute('title') || linkEl.innerText || '').trim().split('\\n')[0].trim();
+            if (!title || title.length < 4) continue;
+
+            const priceEl = card.querySelector('strong.price, .price-current, .tpt---sale-price, .product__price--show, ins .amount, .price .amount, .price, [class*="price-sale"], [class*="special-price"]');
+            const oldPriceEl = card.querySelector('.price-old, .old-price, del .amount, del, .product__price--through, [class*="old-price"], [class*="price-old"]');
+            const discountEl = card.querySelector('.percent, .discount, .onsale, [class*="percent"], [class*="discount"]');
+            const imgEl = card.querySelector('img');
+
+            const imageUrl = imgEl ? (imgEl.getAttribute('data-src') || imgEl.getAttribute('data-original') || imgEl.src || '') : '';
+            seenUrls.add(href);
+            results.push({
+                title,
+                deal_url: href,
+                price_text: priceEl ? priceEl.innerText.trim() : '',
+                old_price_text: oldPriceEl ? oldPriceEl.innerText.trim() : '',
+                discount_text: discountEl ? discountEl.innerText.trim() : '',
+                image_url: imageUrl && imageUrl.startsWith('http') ? imageUrl : null,
+            });
+        }
+        return results.slice(0, 60);
+    }""")
+
+    parsed_deals: list[dict] = []
+    for card in raw_cards or []:
+        price = _parse_vnd_price(card.get("price_text"), min_price=1000)
+        if price is None:
+            continue
+
+        original_price = _parse_vnd_price(card.get("old_price_text"), min_price=1000)
+        discount_percent = 0
+        if original_price and original_price > price:
+            discount_percent = round((original_price - price) * 100 / original_price)
+        else:
+            m = re.search(r"(\d{1,2})\s*%", card.get("discount_text") or "")
+            if m:
+                discount_percent = int(m.group(1))
+                if 0 < discount_percent < 100:
+                    original_price = round(price / (1 - discount_percent / 100))
+
+        parsed_deals.append({
+            "title": card["title"],
+            "deal_url": card["deal_url"],
+            "price": price,
+            "original_price": original_price,
+            "discount_percent": discount_percent,
+            "image_url": card.get("image_url"),
+        })
+
+    return parsed_deals
+
+
+def run_hunt_sources(page):
+    """Luồng 2: Quét các nguồn săn kèo được bật trong bảng hunt_sources"""
+    sources = supabase.table("hunt_sources").select("*").execute().data
+    print(f"\n=== [2] NGUỒN SĂN KÈO ({len(sources)} nguồn) ===")
+
+    for src in sources:
+        name = src.get("name") or src.get("url") or "Nguồn săn"
+        source_type = src.get("source_type") or "custom_web"
+        is_active = bool(src.get("is_active"))
+        min_discount = int(src.get("min_discount") or 40)
+        url = src.get("url") or ""
+
+        if not is_active:
+            print(f"⏸️ Bỏ qua '{name}' ({source_type}) vì đang tắt.")
+            continue
+
+        if source_type == "chotot_auto":
+            print(f"🔍 Đang quét đại trà Chợ Tốt: {name}...")
+            api_url = "https://gateway.chotot.com/v1/public/ad-listing?region_v2=12000&limit=15&st=s,k"
+            try:
+                ads = requests.get(api_url, timeout=15).json().get("ads", [])
+                for ad in ads:
+                    list_id = ad.get("list_id")
+                    price = ad.get("price", 0)
+                    subject = ad.get("subject", "")
+                    if not list_id or not subject or price <= 0:
+                        continue
+                    deal_url = f"https://www.chotot.com/{list_id}.htm"
+                    if _is_deal_seen(deal_url):
+                        continue
+
+                    image_url = ad.get("image")
+                    _record_seen_deal(
+                        deal_url,
+                        title=subject,
+                        price=price,
+                        source=name,
+                        image_url=image_url,
+                    )
+                    embed = {
+                        "title": f"📢 CHỢ TỐT MỚI: {subject}",
+                        "url": deal_url,
+                        "color": 3447003,
+                        "fields": [
+                            {"name": "💰 Giá bán", "value": f"**{price:,}đ**", "inline": True},
+                            {"name": "📍 Nguồn", "value": name, "inline": True},
+                        ],
+                    }
+                    if image_url:
+                        embed["thumbnail"] = {"url": image_url}
+                    send_discord_embed(embed)
+            except Exception as e:
+                print(f"❌ Lỗi quét Chợ Tốt đại trà: {e}")
+            continue
+
+        if not url:
+            continue
+
+        print(f"🌐 Đang quét '{name}' (Giảm >= {min_discount}%): {url}")
+        try:
+            deals = scrape_deals_from_page(page, url)
+            matched = 0
+            for deal in deals:
+                if deal["discount_percent"] < min_discount:
+                    continue
+                if _is_deal_seen(deal["deal_url"]):
+                    continue
+
+                matched += 1
+                _record_seen_deal(
+                    deal["deal_url"],
+                    title=deal["title"],
+                    price=deal["price"],
+                    original_price=deal["original_price"],
+                    discount_percent=deal["discount_percent"],
+                    source=name,
+                    image_url=deal["image_url"],
+                )
+                print(f"🔥 Kèo -{deal['discount_percent']}%: {deal['title']} | {deal['price']:,}đ")
+
+                fields = [
+                    {"name": "💰 Giá sale", "value": f"**{deal['price']:,}đ**", "inline": True},
+                    {"name": "📉 Giảm giá", "value": f"**-{deal['discount_percent']}%**", "inline": True},
+                    {"name": "🌐 Nguồn", "value": name, "inline": True},
+                ]
+                if deal["original_price"]:
+                    fields.insert(1, {"name": "🏷️ Giá gốc", "value": f"~~{deal['original_price']:,}đ~~", "inline": True})
+
+                embed = {
+                    "title": f"🔥 KÈO GIẢM -{deal['discount_percent']}% | {deal['title']}",
+                    "url": deal["deal_url"],
+                    "color": 15548997,
+                    "fields": fields,
+                }
+                if deal["image_url"]:
+                    embed["thumbnail"] = {"url": deal["image_url"]}
+                send_discord_embed(embed)
+            print(f"✅ '{name}': quét {len(deals)} thẻ, bắt được {matched} kèo mới.")
+        except Exception as e:
+            print(f"❌ Lỗi quét nguồn '{name}': {e}")
+
+
+def run_radar(page):
+    """Luồng 3: Radar tự quét theo tên sản phẩm / từ khóa chính xác trong bảng radar_keywords"""
     keywords = supabase.table("radar_keywords").select("*").eq("is_active", True).execute().data
-    print(f"\n=== [2] RADAR QUÉT TỪ KHÓA ({len(keywords)} từ khóa) ===")
+    print(f"\n=== [3] RADAR QUÉT TỪ KHÓA ({len(keywords)} từ khóa) ===")
 
     for kw in keywords:
         q = kw["keyword"]
         max_p = kw["max_price"]
-        # API tìm kiếm công khai cực nhanh của Chợ Tốt
-        api_url = f"https://gateway.chotot.com/v1/public/ad-listing?q={quote(q)}&limit=10&st=s,k"
-        try:
-            ads = requests.get(api_url, timeout=15).json().get("ads", [])
-            for ad in ads:
-                list_id = ad.get("list_id")
-                price = ad.get("price", 0)
-                subject = ad.get("subject", "")
-                deal_url = f"https://www.chotot.com/{list_id}.htm"
-                area = ad.get("area_name", "")
-                region = ad.get("region_name", "")
+        src = (kw.get("source") or "chotot").lower()
 
-                if max_p and (price <= 0 or price > max_p):
-                    continue
+        if src in ("chotot", "all"):
+            api_url = f"https://gateway.chotot.com/v1/public/ad-listing?q={quote(q)}&limit=10&st=s,k"
+            try:
+                ads = requests.get(api_url, timeout=15).json().get("ads", [])
+                for ad in ads:
+                    list_id = ad.get("list_id")
+                    price = ad.get("price", 0)
+                    subject = ad.get("subject", "")
+                    deal_url = f"https://www.chotot.com/{list_id}.htm"
+                    area = ad.get("area_name", "")
+                    region = ad.get("region_name", "")
 
-                # Kiểm tra xem kèo này đã từng báo chưa
-                seen = supabase.table("seen_deals").select("deal_url").eq("deal_url", deal_url).execute().data
-                if seen:
-                    continue
+                    if max_p and (price <= 0 or price > max_p):
+                        continue
+                    if _is_deal_seen(deal_url):
+                        continue
 
-                # Lưu vào danh sách đã thấy và bắn Discord
-                supabase.table("seen_deals").insert({"deal_url": deal_url}).execute()
-                print(f"🎯 Kèo mới [{q}]: {subject} - {price:,}đ")
+                    image_url = ad.get("image")
+                    _record_seen_deal(
+                        deal_url,
+                        title=subject,
+                        price=price,
+                        source="Chợ Tốt",
+                        image_url=image_url,
+                    )
+                    print(f"🎯 Kèo Chợ Tốt [{q}]: {subject} - {price:,}đ")
 
-                embed = {
-                    "title": f"🎯 RADAR PHÁT HIỆN: {subject}",
-                    "url": deal_url,
-                    "color": 3447003,
-                    "fields": [
-                        {"name": "💰 Giá bán", "value": f"**{price:,}đ**" if price else "Thỏa thuận", "inline": True},
-                        {"name": "📍 Khu vực", "value": f"{area}, {region}", "inline": True},
-                        {"name": "🔑 Từ khóa", "value": f"`{q}`", "inline": True},
-                    ]
-                }
-                if ad.get("image"):
-                    embed["thumbnail"] = {"url": ad["image"]}
-                send_discord_embed(embed)
-        except Exception as e:
-            print(f"❌ Lỗi Radar '{q}': {e}")
+                    embed = {
+                        "title": f"🎯 RADAR CHỢ TỐT: {subject}",
+                        "url": deal_url,
+                        "color": 3447003,
+                        "fields": [
+                            {"name": "💰 Giá bán", "value": f"**{price:,}đ**" if price else "Thỏa thuận", "inline": True},
+                            {"name": "📍 Khu vực", "value": f"{area}, {region}", "inline": True},
+                            {"name": "🔑 Từ khóa", "value": f"`{q}`", "inline": True},
+                        ],
+                    }
+                    if image_url:
+                        embed["thumbnail"] = {"url": image_url}
+                    send_discord_embed(embed)
+            except Exception as e:
+                print(f"❌ Lỗi Radar Chợ Tốt '{q}': {e}")
+
+        if src in ("tgdd_flashsale", "tgdd", "all"):
+            search_url = f"https://www.thegioididong.com/tim-kiem?key={quote(q)}"
+            try:
+                deals = scrape_deals_from_page(page, search_url)
+                for deal in deals[:10]:
+                    price = deal["price"]
+                    if max_p and price > max_p:
+                        continue
+                    if _is_deal_seen(deal["deal_url"]):
+                        continue
+
+                    _record_seen_deal(
+                        deal["deal_url"],
+                        title=deal["title"],
+                        price=price,
+                        original_price=deal["original_price"],
+                        discount_percent=deal["discount_percent"],
+                        source="TGDĐ / ĐMX",
+                        image_url=deal["image_url"],
+                    )
+                    print(f"🎯 Kèo Web [{q}]: {deal['title']} - {price:,}đ")
+
+                    embed = {
+                        "title": f"🎯 RADAR TGDĐ: {deal['title']}",
+                        "url": deal["deal_url"],
+                        "color": 5763719,
+                        "fields": [
+                            {"name": "💰 Giá bán", "value": f"**{price:,}đ**", "inline": True},
+                            {"name": "🔑 Từ khóa", "value": f"`{q}`", "inline": True},
+                        ],
+                    }
+                    if deal["image_url"]:
+                        embed["thumbnail"] = {"url": deal["image_url"]}
+                    send_discord_embed(embed)
+            except Exception as e:
+                print(f"❌ Lỗi Radar Web '{q}': {e}")
+
 
 def main():
     with sync_playwright() as p:
@@ -330,9 +590,10 @@ def main():
         )
         page = context.new_page()
         run_watchlist(page)
+        run_hunt_sources(page)
+        run_radar(page)
         browser.close()
 
-    run_radar()
 
 if __name__ == "__main__":
     main()
