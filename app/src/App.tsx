@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Activity,
   AlertTriangle,
@@ -59,9 +61,26 @@ import type {
   UserSettings,
 } from './types';
 
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.4';
 const GITHUB_RELEASES_API =
   'https://api.github.com/repos/phuongnam42/san-keo/releases/latest';
+const GITHUB_RELEASES_LATEST_URL =
+  'https://github.com/phuongnam42/san-keo/releases/latest';
+
+const ELEVATED_CARD =
+  'border border-zinc-300 border-b-2 border-b-zinc-300/90 shadow-[0_6px_16px_-4px_rgba(9,9,11,0.12),0_2px_4px_-1px_rgba(9,9,11,0.06)] hover:-translate-y-0.5 hover:shadow-[0_10px_22px_-4px_rgba(9,9,11,0.16)] transition-all duration-200 dark:border-zinc-800 dark:border-t-white/10 dark:border-b-black/80 dark:shadow-[0_8px_20px_-4px_rgba(0,0,0,0.75)] dark:hover:shadow-[0_12px_24px_-4px_rgba(0,0,0,0.85)]';
+
+const openExternalLink = async (url: string) => {
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      await openUrl(url);
+      return;
+    } catch {
+      // Fallback nếu plugin gặp lỗi trên môi trường không hỗ trợ
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+};
 
 type ActiveTab = 'products' | 'radar' | 'deals' | 'sources';
 type ViewMode = 'grid' | 'list';
@@ -247,6 +266,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     localStorage.setItem('deal_hunter_theme', theme);
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      getCurrentWindow()
+        .setTheme(theme)
+        .catch(() => {});
+    }
   }, [theme]);
 
   const toggleTheme = () => {
@@ -295,9 +319,8 @@ export function App() {
           downloadUrl:
             preferredAsset?.browser_download_url ||
             data.html_url ||
-            'https://github.com/phuongnam42/san-keo/releases',
-          htmlUrl:
-            data.html_url || 'https://github.com/phuongnam42/san-keo/releases',
+            GITHUB_RELEASES_LATEST_URL,
+          htmlUrl: data.html_url || GITHUB_RELEASES_LATEST_URL,
         });
       }
     } catch {
@@ -1229,7 +1252,7 @@ export function App() {
     <div className="bg-command-grid min-h-screen text-zinc-900 transition-colors dark:text-zinc-100">
       <div className="mx-auto flex max-w-[1600px] flex-col lg:flex-row">
         {/* LEFT FROSTED SIDEBAR (~268px fixed on desktop) */}
-        <aside className="flex w-full flex-col justify-between border-b border-zinc-200 bg-white/80 p-4 backdrop-blur-xl dark:border-r dark:border-b-0 dark:border-zinc-800 dark:bg-zinc-900/75 lg:sticky lg:top-0 lg:h-screen lg:w-[268px] lg:shrink-0">
+        <aside className="flex w-full flex-col justify-between border-b border-zinc-300 bg-zinc-100 p-4 backdrop-blur-xl dark:border-r dark:border-b-0 dark:border-zinc-800 dark:bg-zinc-900/75 lg:sticky lg:top-0 lg:h-screen lg:w-[268px] lg:shrink-0">
           <div className="space-y-4">
             {/* Top: Logo + Radar Ping Status */}
             <div className="flex items-center justify-between gap-2.5 px-1">
@@ -1237,13 +1260,13 @@ export function App() {
                 <img
                   src="./app-icon.png"
                   alt="Deal Hunter"
-                  className="h-10 w-10 rounded-xl border border-zinc-200 shadow-sm dark:border-zinc-700"
+                  className="h-10 w-10 rounded-xl border border-zinc-300 shadow-sm dark:border-zinc-700"
                 />
                 <div>
-                  <h1 className="text-sm font-bold tracking-wider text-zinc-900 dark:text-zinc-100">
+                  <h1 className="text-sm font-bold tracking-wider text-zinc-950 dark:text-zinc-100">
                     DEAL HUNTER
                   </h1>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                     <span className="relative flex h-2 w-2">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                       <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
@@ -1266,19 +1289,19 @@ export function App() {
             </div>
 
             {/* Real-Time Clock & Vietnamese Lunar Calendar Card */}
-            <div className="rounded-xl border border-zinc-200 bg-zinc-100/90 p-3 dark:border-zinc-800/80 dark:border-t-white/10 dark:bg-zinc-950/60">
+            <div className={`rounded-xl bg-white p-3 dark:bg-zinc-950/60 ${ELEVATED_CARD}`}>
               <div className="flex items-baseline justify-between">
-                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-100">
+                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-zinc-950 dark:text-zinc-100">
                   {clockParts.hh}:{clockParts.mm}
                   <span className="text-amber-600 dark:text-amber-500">
                     :{clockParts.ss}
                   </span>
                 </div>
-                <Calendar className="h-4 w-4 text-zinc-400 dark:text-zinc-500" />
+                <Calendar className="h-4 w-4 text-zinc-500 dark:text-zinc-500" />
               </div>
 
               <div className="mt-1.5 space-y-1 text-[11px]">
-                <p className="font-medium text-zinc-700 dark:text-zinc-300">
+                <p className="font-medium text-zinc-800 dark:text-zinc-300">
                   {clockParts.solar}
                 </p>
                 <p className="text-zinc-600 dark:text-zinc-400">
@@ -1286,7 +1309,7 @@ export function App() {
                 </p>
               </div>
 
-              <div className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+              <div className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                 <Clock className="h-3 w-3 shrink-0" />
                 <span className="truncate">{clockParts.nextSale}</span>
               </div>
@@ -1425,7 +1448,7 @@ export function App() {
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer')}
+                  onClick={() => openExternalLink(updateInfo.downloadUrl)}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -1468,65 +1491,65 @@ export function App() {
           {/* KPI OVERVIEW (4 cards) + Workspace Toolbar */}
           <div className="mb-6 space-y-3">
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <div className={`flex items-center gap-3.5 rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD}`}>
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
                   <Link2 className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                     Link đang canh
                   </p>
-                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                  <p className="text-lg font-bold tabular-nums text-zinc-950 dark:text-zinc-100">
                     {activeProductsCount}
-                    <span className="ml-1 text-xs font-normal text-zinc-400">
+                    <span className="ml-1 text-xs font-normal text-zinc-500 dark:text-zinc-400">
                       /{products.length}
                     </span>
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <div className={`flex items-center gap-3.5 rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD}`}>
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
                   <Radar className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                     Từ khóa Radar bật
                   </p>
-                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                  <p className="text-lg font-bold tabular-nums text-zinc-950 dark:text-zinc-100">
                     {activeKeywordsCount}
-                    <span className="ml-1 text-xs font-normal text-zinc-400">
+                    <span className="ml-1 text-xs font-normal text-zinc-500 dark:text-zinc-400">
                       /{keywords.length}
                     </span>
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <div className={`flex items-center gap-3.5 rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD}`}>
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
                   <Flame className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                     Kèo săn được
                   </p>
-                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                  <p className="text-lg font-bold tabular-nums text-zinc-950 dark:text-zinc-100">
                     {seenDeals.length}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <div className={`flex items-center gap-3.5 rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD}`}>
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
                   <Power className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                     Nguồn hoạt động
                   </p>
-                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                  <p className="text-lg font-bold tabular-nums text-zinc-950 dark:text-zinc-100">
                     {activeSourcesCount}
-                    <span className="ml-1 text-xs font-normal text-zinc-400">
+                    <span className="ml-1 text-xs font-normal text-zinc-500 dark:text-zinc-400">
                       /{huntSources.length}
                     </span>
                   </p>
@@ -1596,7 +1619,7 @@ export function App() {
             <div className="space-y-5">
               <form
                 onSubmit={handleAddProduct}
-                className="grid grid-cols-1 gap-3 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75 sm:grid-cols-12"
+                className={`grid grid-cols-1 gap-3 rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 sm:grid-cols-12 ${ELEVATED_CARD}`}
               >
                 <div className="relative sm:col-span-7">
                   <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
@@ -1664,10 +1687,8 @@ export function App() {
                     return (
                       <div
                         key={product.id}
-                        className={`relative flex flex-col gap-3 overflow-hidden rounded-xl border bg-white/85 p-3.5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 lg:flex-row lg:items-center lg:justify-between ${
-                          product.is_active
-                            ? 'border-zinc-200 dark:border-zinc-800'
-                            : 'border-zinc-200/70 opacity-70 dark:border-zinc-800/70'
+                        className={`relative flex flex-col gap-3 overflow-hidden rounded-xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 lg:flex-row lg:items-center lg:justify-between ${ELEVATED_CARD} ${
+                          product.is_active ? '' : 'opacity-70'
                         }`}
                       >
                         <span
@@ -1820,12 +1841,8 @@ export function App() {
                     return (
                       <div
                         key={product.id}
-                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border bg-white/85 p-4 pl-5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 ${
-                          product.is_active
-                            ? isAtBottom
-                              ? 'border-emerald-500/50'
-                              : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700'
-                            : 'border-zinc-200/70 opacity-70 dark:border-zinc-800/70'
+                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-white p-4 pl-5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD} ${
+                          product.is_active ? '' : 'opacity-70'
                         }`}
                       >
                         <span
@@ -2025,7 +2042,7 @@ export function App() {
             <div className="space-y-5">
               <form
                 onSubmit={handleAddKeyword}
-                className="grid grid-cols-1 gap-3 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75 sm:grid-cols-12"
+                className={`grid grid-cols-1 gap-3 rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 sm:grid-cols-12 ${ELEVATED_CARD}`}
               >
                 <div className="sm:col-span-5">
                   <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
@@ -2105,13 +2122,9 @@ export function App() {
                   {keywords.map((kw) => (
                     <div
                       key={kw.id}
-                      className={`relative flex items-center justify-between gap-4 overflow-hidden border bg-white/85 pl-5 shadow-sm backdrop-blur-xl dark:border-t-white/10 dark:bg-zinc-900/75 ${
+                      className={`relative flex items-center justify-between gap-4 overflow-hidden bg-white pl-5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD} ${
                         viewMode === 'list' ? 'rounded-xl py-3 pr-4' : 'rounded-2xl py-4 pr-4'
-                      } ${
-                        kw.is_active
-                          ? 'border-zinc-200 dark:border-zinc-800'
-                          : 'border-zinc-200/70 opacity-70 dark:border-zinc-800/70'
-                      }`}
+                      } ${kw.is_active ? '' : 'opacity-70'}`}
                     >
                       <span
                         className={`absolute top-0 bottom-0 left-0 w-1 ${
@@ -2221,7 +2234,7 @@ export function App() {
                     return (
                       <div
                         key={deal.deal_url}
-                        className="relative flex flex-col gap-3 overflow-hidden rounded-xl border border-zinc-200 bg-white/85 p-3.5 pl-4.5 shadow-sm backdrop-blur-xl transition hover:border-amber-500/50 dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75 sm:flex-row sm:items-center sm:justify-between"
+                        className={`relative flex flex-col gap-3 overflow-hidden rounded-xl bg-white p-3.5 pl-4.5 backdrop-blur-xl dark:bg-zinc-900/75 sm:flex-row sm:items-center sm:justify-between ${ELEVATED_CARD}`}
                       >
                         <span className="absolute top-0 bottom-0 left-0 w-1 bg-amber-500" />
                         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -2305,7 +2318,7 @@ export function App() {
                     return (
                       <div
                         key={deal.deal_url}
-                        className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200 bg-white/85 p-4 pl-5 shadow-sm backdrop-blur-xl transition hover:border-amber-500/50 dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75"
+                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-white p-4 pl-5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD}`}
                       >
                         <span className="absolute top-0 bottom-0 left-0 w-1 bg-amber-500" />
                         <div>
@@ -2393,7 +2406,7 @@ export function App() {
             <div className="space-y-5">
               <form
                 onSubmit={handleAddSource}
-                className="rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75"
+                className={`rounded-2xl bg-white p-3.5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD}`}
               >
                 <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
                   <Plus className="h-3.5 w-3.5 text-amber-600 dark:text-amber-500" />
@@ -2461,10 +2474,8 @@ export function App() {
                   {huntSources.map((src) => (
                     <div
                       key={src.id}
-                      className={`relative flex flex-col gap-3 overflow-hidden rounded-xl border bg-white/85 px-4 py-3 pl-5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 sm:flex-row sm:items-center sm:justify-between ${
-                        src.is_active
-                          ? 'border-emerald-500/40'
-                          : 'border-zinc-200 opacity-70 dark:border-zinc-800'
+                      className={`relative flex flex-col gap-3 overflow-hidden rounded-xl bg-white px-4 py-3 pl-5 backdrop-blur-xl dark:bg-zinc-900/75 sm:flex-row sm:items-center sm:justify-between ${ELEVATED_CARD} ${
+                        src.is_active ? '' : 'opacity-70'
                       }`}
                     >
                       <span
@@ -2548,10 +2559,8 @@ export function App() {
                     return (
                       <div
                         key={src.id}
-                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border bg-white/85 p-4 pl-5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 ${
-                          src.is_active
-                            ? 'border-emerald-500/40'
-                            : 'border-zinc-200 opacity-75 dark:border-zinc-800'
+                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl bg-white p-4 pl-5 backdrop-blur-xl dark:bg-zinc-900/75 ${ELEVATED_CARD} ${
+                          src.is_active ? '' : 'opacity-75'
                         }`}
                       >
                         <span
