@@ -2,6 +2,8 @@ app/node_modules/
 app/dist/
 app/release/
 app/src-tauri/target/
+app/src-tauri/gen/
+.vscode/
 app/android/.gradle/
 app/android/app/build/
 app/android/build/

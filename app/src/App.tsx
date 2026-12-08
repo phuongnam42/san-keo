@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bell,
   BellRing,
+  Calendar,
   CheckCircle2,
   Clock,
   Download,
@@ -45,6 +46,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { getNextFlashSaleSlot, getVietnameseLunarDate } from './lib/lunar';
 import { isSupabaseConfigured, supabase, SUPABASE_URL } from './lib/supabase';
 import type {
   AlertItem,
@@ -57,7 +59,7 @@ import type {
   UserSettings,
 } from './types';
 
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const GITHUB_RELEASES_API =
   'https://api.github.com/repos/phuongnam42/san-keo/releases/latest';
 
@@ -119,7 +121,10 @@ const isAndroidEnvironment = (): boolean => {
   const ua = navigator.userAgent.toLowerCase();
   const hasCapAndroid =
     typeof window !== 'undefined' &&
-    Boolean((window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() === 'android');
+    Boolean(
+      (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() ===
+        'android',
+    );
   return hasCapAndroid || ua.includes('android');
 };
 
@@ -179,7 +184,60 @@ const formatDealTitleFallback = (dealUrl: string): string => {
   }
 };
 
+function SiteFavicon({ url, size = 18 }: { url: string; size?: number }) {
+  const [failed, setFailed] = useState(false);
+  const domain = extractDomain(url);
+
+  if (!domain || failed) {
+    return (
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400">
+        <Globe className="h-3.5 w-3.5" />
+      </span>
+    );
+  }
+
+  return (
+    <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md border border-zinc-200 bg-white p-0.5 dark:border-zinc-700 dark:bg-zinc-950">
+      <img
+        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`}
+        alt={domain}
+        width={size}
+        height={size}
+        onError={() => setFailed(true)}
+        className="h-4 w-4 rounded-sm object-contain"
+        loading="lazy"
+      />
+    </span>
+  );
+}
+
 export function App() {
+  // Real-time Clock & Lunar Date
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const clockParts = useMemo(() => {
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    const weekdayNames = [
+      'Chủ Nhật',
+      'Thứ Hai',
+      'Thứ Ba',
+      'Thứ Tư',
+      'Thứ Năm',
+      'Thứ Sáu',
+      'Thứ Bảy',
+    ];
+    const solar = `${weekdayNames[now.getDay()]}, ${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+    const lunar = getVietnameseLunarDate(now);
+    const nextSale = getNextFlashSaleSlot(now);
+    return { hh, mm, ss, solar, lunarLabel: lunar.label, nextSale };
+  }, [now]);
+
   // Theme state (default dark)
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('deal_hunter_theme');
@@ -986,7 +1044,7 @@ export function App() {
   // Loading Splash
   if (authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-100 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+      <div className="bg-command-grid flex min-h-screen items-center justify-center text-zinc-900 dark:text-zinc-100">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-7 w-7 animate-spin text-amber-600 dark:text-amber-500" />
           <p className="text-sm text-zinc-600 dark:text-zinc-300">
@@ -1000,17 +1058,17 @@ export function App() {
   // Auth Screen
   if (!session) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center bg-zinc-100 p-4 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+      <div className="bg-command-grid relative flex min-h-screen items-center justify-center p-4 text-zinc-900 dark:text-zinc-100">
         <button
           type="button"
           onClick={toggleTheme}
           title={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
-          className="absolute top-4 right-4 rounded-xl border border-zinc-300 bg-white p-2.5 text-zinc-700 shadow-sm transition hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+          className="absolute top-4 right-4 rounded-xl border border-zinc-300 bg-white/85 p-2.5 text-zinc-700 shadow-sm backdrop-blur-xl transition hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-900/85 dark:text-zinc-200"
         >
           {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
         </button>
 
-        <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:shadow-2xl dark:shadow-black/70 sm:p-8">
+        <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white/90 p-6 shadow-lg backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/80 dark:shadow-2xl dark:shadow-black/70 sm:p-8">
           <div className="mb-6 flex flex-col items-center text-center">
             <img
               src="./app-icon.png"
@@ -1021,7 +1079,7 @@ export function App() {
               DEAL HUNTER
             </h1>
             <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
-              Đăng nhập để quản lý theo dõi giá &amp; Webhook Discord riêng • v{APP_VERSION}
+              Command Center • v{APP_VERSION}
             </p>
           </div>
 
@@ -1031,7 +1089,6 @@ export function App() {
             </div>
           )}
 
-          {/* Segmented Control */}
           <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950">
             <button
               type="button"
@@ -1128,9 +1185,7 @@ export function App() {
               ) : (
                 <UserPlus className="h-4 w-4" />
               )}
-              <span>
-                {authMode === 'login' ? 'Đăng nhập' : 'Đăng ký tài khoản'}
-              </span>
+              <span>{authMode === 'login' ? 'Đăng nhập' : 'Đăng ký tài khoản'}</span>
             </button>
           </form>
         </div>
@@ -1138,529 +1193,490 @@ export function App() {
     );
   }
 
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    count: string | number;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: 'products',
+      label: 'Canh Link',
+      count: products.length,
+      icon: <Link2 className="h-4 w-4" />,
+    },
+    {
+      id: 'radar',
+      label: 'Radar Từ Khóa',
+      count: keywords.length,
+      icon: <Radar className="h-4 w-4" />,
+    },
+    {
+      id: 'deals',
+      label: 'Kèo Quỷ',
+      count: seenDeals.length,
+      icon: <Flame className="h-4 w-4" />,
+    },
+    {
+      id: 'sources',
+      label: 'Nguồn Săn',
+      count: `${activeSourcesCount}/${huntSources.length}`,
+      icon: <Power className="h-4 w-4" />,
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-zinc-100 text-zinc-900 transition-colors dark:bg-zinc-950 dark:text-zinc-100">
-      <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
-        {/* Compact 1-Row Header */}
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:px-5">
-          <div className="flex items-center gap-3">
-            <img
-              src="./app-icon.png"
-              alt="Deal Hunter"
-              className="h-9 w-9 rounded-xl border border-zinc-200 dark:border-zinc-800"
-            />
-            <div className="flex items-center gap-2.5">
-              <span className="text-base font-bold tracking-wider text-zinc-900 dark:text-zinc-100 sm:text-lg">
-                DEAL HUNTER
-              </span>
-              <span
-                title={
-                  syncState === 'connected'
-                    ? 'Đã đồng bộ Supabase'
-                    : syncState === 'syncing'
-                      ? 'Đang đồng bộ'
-                      : 'Lỗi kết nối'
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                  syncState === 'connected'
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                    : syncState === 'syncing'
-                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                      : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    syncState === 'connected'
-                      ? 'bg-emerald-500'
-                      : syncState === 'syncing'
-                        ? 'animate-pulse bg-amber-500'
-                        : 'bg-rose-500'
-                  }`}
+    <div className="bg-command-grid min-h-screen text-zinc-900 transition-colors dark:text-zinc-100">
+      <div className="mx-auto flex max-w-[1600px] flex-col lg:flex-row">
+        {/* LEFT FROSTED SIDEBAR (~268px fixed on desktop) */}
+        <aside className="flex w-full flex-col justify-between border-b border-zinc-200 bg-white/80 p-4 backdrop-blur-xl dark:border-r dark:border-b-0 dark:border-zinc-800 dark:bg-zinc-900/75 lg:sticky lg:top-0 lg:h-screen lg:w-[268px] lg:shrink-0">
+          <div className="space-y-4">
+            {/* Top: Logo + Radar Ping Status */}
+            <div className="flex items-center justify-between gap-2.5 px-1">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="./app-icon.png"
+                  alt="Deal Hunter"
+                  className="h-10 w-10 rounded-xl border border-zinc-200 shadow-sm dark:border-zinc-700"
                 />
-                <span className="hidden sm:inline">
-                  {syncState === 'connected'
-                    ? 'Synced'
+                <div>
+                  <h1 className="text-sm font-bold tracking-wider text-zinc-900 dark:text-zinc-100">
+                    DEAL HUNTER
+                  </h1>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    </span>
+                    <span>Bot Active 24/7</span>
+                  </div>
+                </div>
+              </div>
+
+              <span
+                title={syncState === 'connected' ? 'Đã đồng bộ' : 'Trạng thái đồng bộ'}
+                className={`h-2.5 w-2.5 rounded-full ${
+                  syncState === 'connected'
+                    ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]'
                     : syncState === 'syncing'
-                      ? 'Syncing'
-                      : 'Error'}
-                </span>
-              </span>
+                      ? 'animate-pulse bg-amber-500'
+                      : 'bg-rose-500'
+                }`}
+              />
             </div>
+
+            {/* Real-Time Clock & Vietnamese Lunar Calendar Card */}
+            <div className="rounded-xl border border-zinc-200 bg-zinc-100/90 p-3 dark:border-zinc-800/80 dark:border-t-white/10 dark:bg-zinc-950/60">
+              <div className="flex items-baseline justify-between">
+                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-100">
+                  {clockParts.hh}:{clockParts.mm}
+                  <span className="text-amber-600 dark:text-amber-500">
+                    :{clockParts.ss}
+                  </span>
+                </div>
+                <Calendar className="h-4 w-4 text-zinc-400 dark:text-zinc-500" />
+              </div>
+
+              <div className="mt-1.5 space-y-1 text-[11px]">
+                <p className="font-medium text-zinc-700 dark:text-zinc-300">
+                  {clockParts.solar}
+                </p>
+                <p className="text-zinc-600 dark:text-zinc-400">
+                  {clockParts.lunarLabel}
+                </p>
+              </div>
+
+              <div className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                <Clock className="h-3 w-3 shrink-0" />
+                <span className="truncate">{clockParts.nextSale}</span>
+              </div>
+            </div>
+
+            {/* Vertical Navigation */}
+            <nav className="grid grid-cols-2 gap-1.5 lg:grid-cols-1">
+              {navItems.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`group relative flex items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition sm:text-sm ${
+                      isActive
+                        ? 'bg-amber-500/10 text-zinc-900 dark:bg-zinc-800/90 dark:text-white'
+                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/50 dark:hover:text-white'
+                    }`}
+                  >
+                    {isActive && (
+                      <span className="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-amber-500" />
+                    )}
+                    <span className="flex items-center gap-2.5 pl-1">
+                      <span
+                        className={
+                          isActive
+                            ? 'text-amber-600 dark:text-amber-500'
+                            : 'text-zinc-400 group-hover:text-zinc-700 dark:text-zinc-400 dark:group-hover:text-zinc-200'
+                        }
+                      >
+                        {item.icon}
+                      </span>
+                      <span>{item.label}</span>
+                    </span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] tabular-nums ${
+                        isActive
+                          ? 'bg-amber-500/20 text-amber-700 dark:text-amber-400'
+                          : 'bg-zinc-200/80 text-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="hidden items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 md:inline-flex">
-              <Mail className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
-              <span className="max-w-[170px] truncate">{session.user.email}</span>
-            </span>
+          {/* Bottom Sidebar: Account + Webhook + Theme + Version + Logout */}
+          <div className="mt-4 space-y-2.5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-300">
+              <Mail className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
+              <span className="truncate">{session.user.email}</span>
+            </div>
 
             <button
               type="button"
               onClick={() => setWebhookModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
                 savedWebhookUrl
-                  ? 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-amber-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-amber-500/50 dark:hover:text-amber-300'
+                  ? 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-200 dark:hover:border-amber-500/50'
                   : 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400'
               }`}
             >
-              <Webhook className="h-3.5 w-3.5" />
-              <span>{savedWebhookUrl ? 'Webhook Discord' : 'Cài đặt Webhook'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={fetchAllData}
-              disabled={syncState === 'syncing'}
-              title="Làm mới dữ liệu"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:text-zinc-900 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:text-white"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin text-amber-500' : ''}`}
+              <span className="flex items-center gap-2">
+                <Webhook className="h-3.5 w-3.5" />
+                <span>{savedWebhookUrl ? 'Webhook Discord' : 'Cài đặt Webhook'}</span>
+              </span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  savedWebhookUrl ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
               />
-              <span className="hidden sm:inline">Làm mới</span>
             </button>
 
-            {/* Light / Dark Mode Switch */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
-              className="inline-flex items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-700 transition hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-amber-400"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? 'Giao diện Sáng' : 'Giao diện Tối'}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 py-2 text-xs font-medium text-zinc-700 transition hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-200"
+              >
+                {theme === 'dark' ? (
+                  <>
+                    <Sun className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Sáng</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="h-3.5 w-3.5 text-zinc-700" />
+                    <span>Tối</span>
+                  </>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={handleSignOut}
-              title="Đăng xuất"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-600 transition hover:border-rose-500/40 hover:text-rose-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:text-rose-400"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Đăng xuất</span>
-            </button>
+              <button
+                type="button"
+                onClick={checkForUpdates}
+                disabled={checkingUpdate}
+                title="Kiểm tra cập nhật"
+                className="rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 font-mono text-[11px] text-zinc-600 transition hover:border-amber-500 hover:text-amber-600 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-300 dark:hover:text-amber-400"
+              >
+                {checkingUpdate ? '...' : `v${APP_VERSION}`}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title="Đăng xuất"
+                className="rounded-xl border border-zinc-200 bg-zinc-50 p-2 text-zinc-600 transition hover:border-rose-500/40 hover:text-rose-600 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-300 dark:hover:text-rose-400"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
-        </header>
+        </aside>
 
-        {/* Auto-Update Banner (GitHub Releases) */}
-        {updateInfo && (
-          <div className="mb-5 flex flex-col justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 shadow-sm sm:flex-row sm:items-center">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-sm font-bold text-amber-700 dark:text-amber-400">
-                <Download className="h-4 w-4 shrink-0" />
-                <span>Đã có phiên bản mới (v{updateInfo.version})!</span>
+        {/* RIGHT MAIN WORKSPACE */}
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-7">
+          {/* Auto-Update Banner */}
+          {updateInfo && (
+            <div className="mb-5 flex flex-col justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 backdrop-blur-xl sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-sm font-bold text-amber-700 dark:text-amber-400">
+                  <Download className="h-4 w-4 shrink-0" />
+                  <span>Đã có phiên bản mới (v{updateInfo.version})!</span>
+                </div>
+                {updateInfo.notes && (
+                  <p className="mt-1 line-clamp-2 text-xs text-zinc-700 dark:text-zinc-300">
+                    {updateInfo.notes}
+                  </p>
+                )}
               </div>
-              {updateInfo.notes && (
-                <p className="mt-1 line-clamp-2 text-xs text-zinc-700 dark:text-zinc-300">
-                  {updateInfo.notes}
-                </p>
-              )}
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Tải &amp; Cập nhật ngay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUpdateInfo(null)}
+                  className="rounded-lg p-1.5 text-zinc-600 hover:bg-black/5 dark:text-zinc-300 dark:hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+          )}
+
+          {/* Unconfigured / Error Banners */}
+          {!isSupabaseConfigured && (
+            <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-800 dark:text-amber-300">
+              Chưa cấu hình <code>VITE_SUPABASE_ANON_KEY</code> trong <code>.env</code> ({SUPABASE_URL}).
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{errorMsg}</span>
+              </div>
               <button
                 type="button"
-                onClick={() => window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                onClick={() => setErrorMsg(null)}
+                className="rounded-lg p-1 hover:bg-rose-500/20"
               >
-                <Download className="h-3.5 w-3.5" />
-                <span>Tải &amp; Cập nhật ngay</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUpdateInfo(null)}
-                title="Ẩn thông báo"
-                className="rounded-lg p-1.5 text-zinc-600 hover:bg-black/5 dark:text-zinc-300 dark:hover:bg-white/10"
-              >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Unconfigured warning */}
-        {!isSupabaseConfigured && (
-          <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-800 dark:text-amber-300">
-            Chưa cấu hình <code>VITE_SUPABASE_ANON_KEY</code> trong <code>.env</code> ({SUPABASE_URL}).
-          </div>
-        )}
+          {/* KPI OVERVIEW (4 cards) + Workspace Toolbar */}
+          <div className="mb-6 space-y-3">
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                  <Link2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Link đang canh
+                  </p>
+                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {activeProductsCount}
+                    <span className="ml-1 text-xs font-normal text-zinc-400">
+                      /{products.length}
+                    </span>
+                  </p>
+                </div>
+              </div>
 
-        {/* Error banner */}
-        {errorMsg && (
-          <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
-              <span>{errorMsg}</span>
+              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <Radar className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Từ khóa Radar bật
+                  </p>
+                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {activeKeywordsCount}
+                    <span className="ml-1 text-xs font-normal text-zinc-400">
+                      /{keywords.length}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                  <Flame className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Kèo săn được
+                  </p>
+                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {seenDeals.length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3.5 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <Power className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Nguồn hoạt động
+                  </p>
+                  <p className="text-lg font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {activeSourcesCount}
+                    <span className="ml-1 text-xs font-normal text-zinc-400">
+                      /{huntSources.length}
+                    </span>
+                  </p>
+                </div>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setErrorMsg(null)}
-              className="rounded-lg p-1 hover:bg-rose-500/20"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
 
-        {/* Segmented Control Navigation + Status / View Switcher */}
-        <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="inline-flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-zinc-200/70 p-1 dark:border-zinc-800 dark:bg-zinc-900">
-            <button
-              type="button"
-              onClick={() => setActiveTab('products')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
-                activeTab === 'products'
-                  ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white'
-              }`}
-            >
-              <Link2 className="h-4 w-4 text-amber-600 dark:text-amber-500" />
-              <span>Canh Link</span>
-              <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                {products.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('radar')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
-                activeTab === 'radar'
-                  ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white'
-              }`}
-            >
-              <Radar className="h-4 w-4 text-amber-600 dark:text-amber-500" />
-              <span>Radar Từ Khóa</span>
-              <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                {keywords.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('deals')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
-                activeTab === 'deals'
-                  ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white'
-              }`}
-            >
-              <Flame className="h-4 w-4 text-amber-600 dark:text-amber-500" />
-              <span>Kèo Quỷ</span>
-              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] tabular-nums text-amber-700 dark:text-amber-400">
-                {seenDeals.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('sources')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
-                activeTab === 'sources'
-                  ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white'
-              }`}
-            >
-              <Power className="h-4 w-4 text-emerald-600 dark:text-emerald-500" />
-              <span>Nguồn Săn</span>
-              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400">
-                {activeSourcesCount}/{huntSources.length}
-              </span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
-            <span className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 tabular-nums shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-              Canh link: <strong className="text-zinc-900 dark:text-zinc-100">{activeProductsCount}</strong>
-            </span>
-            <span className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 tabular-nums shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-              Radar bật: <strong className="text-zinc-900 dark:text-zinc-100">{activeKeywordsCount}</strong>
-            </span>
-            {lastSyncedAt && (
-              <span className="hidden items-center gap-1 text-zinc-500 dark:text-zinc-400 sm:inline-flex">
-                <Clock className="h-3.5 w-3.5" />
-                {lastSyncedAt.toLocaleTimeString('vi-VN')}
-              </span>
-            )}
-
-            {/* Version & Manual Update Check */}
-            <button
-              type="button"
-              onClick={checkForUpdates}
-              disabled={checkingUpdate}
-              title="Kiểm tra phiên bản mới từ GitHub Releases"
-              className="rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px] text-zinc-600 shadow-sm transition hover:border-amber-500 hover:text-amber-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:text-amber-400"
-            >
-              {checkingUpdate ? '...' : `v${APP_VERSION}`}
-            </button>
-
-            {/* Grid / List View Switcher */}
-            <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white p-0.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-              <button
-                type="button"
-                onClick={() => handleChangeViewMode('grid')}
-                title="Hiển thị dạng Lưới (Grid)"
-                className={`rounded-md p-1.5 transition ${
-                  viewMode === 'grid'
-                    ? 'bg-zinc-100 text-amber-600 dark:bg-zinc-800 dark:text-amber-400'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeViewMode('list')}
-                title="Hiển thị dạng Dòng (List)"
-                className={`rounded-md p-1.5 transition ${
-                  viewMode === 'list'
-                    ? 'bg-zinc-100 text-amber-600 dark:bg-zinc-800 dark:text-amber-400'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-                }`}
-              >
-                <List className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* TAB 1: CANH LINK (products + alerts) */}
-        {activeTab === 'products' && (
-          <div className="space-y-5">
-            <form
-              onSubmit={handleAddProduct}
-              className="grid grid-cols-1 gap-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:grid-cols-12"
-            >
-              <div className="relative sm:col-span-7">
-                <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
-                <input
-                  type="url"
-                  required
-                  value={newUrl}
-                  onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="Dán URL sản phẩm (TGDĐ, ĐMX, CellphoneS, FPT, Nshop...)"
-                  className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pr-28 pl-10 text-sm text-zinc-900 placeholder-zinc-400 outline-none transition focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                />
-                {detectedDomain && (
-                  <span className="absolute top-1/2 right-2.5 inline-flex -translate-y-1/2 items-center gap-1 rounded-md border border-zinc-300 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
-                    <Globe className="h-3 w-3 text-amber-600 dark:text-amber-500" />
-                    {detectedDomain}
+            {/* Workspace Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                  {navItems.find((n) => n.id === activeTab)?.label}
+                </h2>
+                {lastSyncedAt && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white/75 px-2 py-0.5 text-[11px] tabular-nums text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/75 dark:text-zinc-400">
+                    <Clock className="h-3 w-3" />
+                    {lastSyncedAt.toLocaleTimeString('vi-VN')}
                   </span>
                 )}
               </div>
 
-              <div className="relative sm:col-span-3">
-                <Target className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
-                <input
-                  type="number"
-                  min={1000}
-                  step={1000}
-                  value={newProductTargetPrice}
-                  onChange={(e) => setNewProductTargetPrice(e.target.value)}
-                  placeholder="Giá mục tiêu (tùy chọn)"
-                  className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pr-3 pl-10 text-sm tabular-nums text-zinc-900 placeholder-zinc-400 outline-none transition focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                />
-              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={fetchAllData}
+                  disabled={syncState === 'syncing'}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white/85 px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm backdrop-blur-xl transition hover:border-zinc-300 hover:text-zinc-900 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:text-white"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin text-amber-500' : ''}`}
+                  />
+                  <span>Làm mới</span>
+                </button>
 
-              <button
-                type="submit"
-                disabled={submittingProduct || !isSupabaseConfigured}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white sm:col-span-2"
+                <div className="inline-flex items-center rounded-xl border border-zinc-200 bg-white/85 p-0.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/80">
+                  <button
+                    type="button"
+                    onClick={() => handleChangeViewMode('grid')}
+                    title="Hiển thị dạng Lưới (Grid)"
+                    className={`rounded-lg p-1.5 transition ${
+                      viewMode === 'grid'
+                        ? 'bg-zinc-100 text-amber-600 dark:bg-zinc-800 dark:text-amber-400'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeViewMode('list')}
+                    title="Hiển thị dạng Dòng (List)"
+                    className={`rounded-lg p-1.5 transition ${
+                      viewMode === 'list'
+                        ? 'bg-zinc-100 text-amber-600 dark:bg-zinc-800 dark:text-amber-400'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* TAB 1: CANH LINK */}
+          {activeTab === 'products' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleAddProduct}
+                className="grid grid-cols-1 gap-3 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75 sm:grid-cols-12"
               >
-                {submittingProduct ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-                <span>Canh Link</span>
-              </button>
-            </form>
+                <div className="relative sm:col-span-7">
+                  <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+                  <input
+                    type="url"
+                    required
+                    value={newUrl}
+                    onChange={(e) => setNewUrl(e.target.value)}
+                    placeholder="Dán URL sản phẩm (TGDĐ, ĐMX, CellphoneS, FPT, Nshop...)"
+                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pr-28 pl-10 text-sm text-zinc-900 placeholder-zinc-400 outline-none transition focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                  />
+                  {detectedDomain && (
+                    <span className="absolute top-1/2 right-2.5 inline-flex -translate-y-1/2 items-center gap-1 rounded-md border border-zinc-300 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                      <Globe className="h-3 w-3 text-amber-600 dark:text-amber-500" />
+                      {detectedDomain}
+                    </span>
+                  )}
+                </div>
 
-            {products.length === 0 ? (
-              <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <Package className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
-                <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                  Chưa có sản phẩm nào trong danh sách canh giá
-                </p>
-              </div>
-            ) : viewMode === 'list' ? (
-              <div className="flex flex-col gap-2.5">
-                {products.map((product) => {
-                  const isAtBottom =
-                    product.current_price !== null &&
-                    product.lowest_price !== null &&
-                    product.current_price <= product.lowest_price;
-                  const alert = alertsByProduct[product.id];
-                  const domainLabel =
-                    product.source || extractDomain(product.url) || 'unknown';
+                <div className="relative sm:col-span-3">
+                  <Target className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+                  <input
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    value={newProductTargetPrice}
+                    onChange={(e) => setNewProductTargetPrice(e.target.value)}
+                    placeholder="Giá mục tiêu (tùy chọn)"
+                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pr-3 pl-10 text-sm tabular-nums text-zinc-900 placeholder-zinc-400 outline-none transition focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                  />
+                </div>
 
-                  return (
-                    <div
-                      key={product.id}
-                      className={`flex flex-col gap-3 rounded-xl border bg-white p-3.5 shadow-sm transition dark:bg-zinc-900 lg:flex-row lg:items-center lg:justify-between ${
-                        isAtBottom
-                          ? 'border-emerald-500/50'
-                          : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
-                          {product.image_url ? (
-                            <img
-                              src={product.image_url}
-                              alt={product.title || 'Sản phẩm'}
-                              className="h-full w-full object-cover"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-zinc-400 dark:text-zinc-600">
-                              <Package className="h-5 w-5" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
-                              {domainLabel}
-                            </span>
-                            {isAtBottom && (
-                              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                ĐÁY LỊCH SỬ
-                              </span>
-                            )}
-                            <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                              {formatDateTime(product.last_checked_at)}
-                            </span>
-                          </div>
-                          <h3
-                            className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100"
-                            title={product.title || product.url}
-                          >
-                            {product.title || 'Đang chờ quét giá...'}
-                          </h3>
-                        </div>
-                      </div>
+                <button
+                  type="submit"
+                  disabled={submittingProduct || !isSupabaseConfigured}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white sm:col-span-2"
+                >
+                  {submittingProduct ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  <span>Canh Link</span>
+                </button>
+              </form>
 
-                      <div className="flex flex-wrap items-center gap-3 lg:shrink-0">
-                        <div className="flex items-center gap-3 text-xs tabular-nums">
-                          <span className="text-zinc-600 dark:text-zinc-300">
-                            Hiện tại:{' '}
-                            <strong className="text-amber-600 dark:text-amber-400">
-                              {formatVND(product.current_price)}
-                            </strong>
-                          </span>
-                          <span className="text-zinc-600 dark:text-zinc-400">
-                            Đáy:{' '}
-                            <strong className="text-emerald-600 dark:text-emerald-400">
-                              {formatVND(product.lowest_price)}
-                            </strong>
-                          </span>
-                        </div>
+              {products.length === 0 ? (
+                <div className="rounded-2xl border border-zinc-200 bg-white/85 p-12 text-center shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/75">
+                  <Package className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
+                  <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
+                    Chưa có sản phẩm nào trong danh sách canh giá
+                  </p>
+                </div>
+              ) : viewMode === 'list' ? (
+                <div className="flex flex-col gap-2.5">
+                  {products.map((product) => {
+                    const isAtBottom =
+                      product.current_price !== null &&
+                      product.lowest_price !== null &&
+                      product.current_price <= product.lowest_price;
+                    const alert = alertsByProduct[product.id];
+                    const domainLabel =
+                      product.source || extractDomain(product.url) || 'unknown';
 
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min={1000}
-                            step={1000}
-                            value={targetInputs[product.id] ?? ''}
-                            onChange={(e) =>
-                              setTargetInputs((prev) => ({
-                                ...prev,
-                                [product.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Mục tiêu"
-                            className="w-24 rounded-lg border border-zinc-300 bg-zinc-50 px-2 py-1 text-xs tabular-nums text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleSaveTargetPrice(product.id)}
-                            disabled={
-                              savingTargetId === product.id || !isSupabaseConfigured
-                            }
-                            className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
-                          >
-                            Lưu
-                          </button>
-                          {alert && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveTargetPrice(product.id)}
-                              title="Xóa giá mục tiêu"
-                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1 text-zinc-500 hover:text-rose-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleProduct(product)}
-                            className={`rounded-lg border px-2 py-1 text-xs font-medium transition ${
-                              product.is_active
-                                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                : 'border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950'
-                            }`}
-                          >
-                            {product.is_active ? 'Bật' : 'Tắt'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openPriceHistory(product)}
-                            title="Biểu đồ biến động giá"
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-amber-600 hover:border-amber-500/40 dark:border-zinc-800 dark:bg-zinc-950 dark:text-amber-400"
-                          >
-                            <Activity className="h-3.5 w-3.5" />
-                          </button>
-                          <a
-                            href={product.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="Mở link gốc"
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-600 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:text-white"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteProduct(product.id)}
-                            title="Xóa sản phẩm"
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-500 hover:border-red-500/40 hover:text-red-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:text-red-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {products.map((product) => {
-                  const isAtBottom =
-                    product.current_price !== null &&
-                    product.lowest_price !== null &&
-                    product.current_price <= product.lowest_price;
-                  const alert = alertsByProduct[product.id];
-                  const domainLabel =
-                    product.source || extractDomain(product.url) || 'unknown';
-
-                  return (
-                    <div
-                      key={product.id}
-                      className={`flex h-full flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm transition dark:bg-zinc-900 ${
-                        isAtBottom
-                          ? 'border-emerald-500/50'
-                          : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex gap-3.5">
-                          <div className="h-18 w-18 shrink-0 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+                    return (
+                      <div
+                        key={product.id}
+                        className={`relative flex flex-col gap-3 overflow-hidden rounded-xl border bg-white/85 p-3.5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 lg:flex-row lg:items-center lg:justify-between ${
+                          product.is_active
+                            ? 'border-zinc-200 dark:border-zinc-800'
+                            : 'border-zinc-200/70 opacity-70 dark:border-zinc-800/70'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0 bottom-0 left-0 w-1 ${
+                            product.is_active ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-700'
+                          }`}
+                        />
+                        <div className="flex min-w-0 flex-1 items-center gap-3 pl-1.5">
+                          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
                             {product.image_url ? (
                               <img
                                 src={product.image_url}
@@ -1670,28 +1686,27 @@ export function App() {
                               />
                             ) : (
                               <div className="flex h-full w-full items-center justify-center text-zinc-400 dark:text-zinc-600">
-                                <Package className="h-6 w-6" />
+                                <Package className="h-5 w-5" />
                               </div>
                             )}
                           </div>
-
                           <div className="min-w-0 flex-1">
-                            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
-                                <Globe className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
+                            <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
+                              <SiteFavicon url={product.url} />
+                              <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                                 {domainLabel}
                               </span>
-
                               {isAtBottom && (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                  <Flame className="h-3 w-3" />
+                                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                                   ĐÁY LỊCH SỬ
                                 </span>
                               )}
+                              <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                                {formatDateTime(product.last_checked_at)}
+                              </span>
                             </div>
-
                             <h3
-                              className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-100"
+                              className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100"
                               title={product.title || product.url}
                             >
                               {product.title || 'Đang chờ quét giá...'}
@@ -1699,57 +1714,23 @@ export function App() {
                           </div>
                         </div>
 
-                        <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950/70">
-                          <div>
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Hiện tại</p>
-                            <p className="mt-0.5 text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                              {formatVND(product.current_price)}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá đáy</p>
-                            <p className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                              {formatVND(product.lowest_price)}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá đỉnh</p>
-                            <p className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-700 dark:text-zinc-300">
-                              {formatVND(product.highest_price)}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950/60">
-                          <div className="mb-2 flex items-center justify-between text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600 dark:text-zinc-300">
-                              <Target className="h-3.5 w-3.5 text-amber-600 dark:text-amber-500" />
-                              Giá mục tiêu
+                        <div className="flex flex-wrap items-center gap-3 pl-1.5 lg:shrink-0">
+                          <div className="flex items-center gap-3 text-xs tabular-nums">
+                            <span className="text-zinc-600 dark:text-zinc-300">
+                              Hiện tại:{' '}
+                              <strong className="text-amber-600 dark:text-amber-400">
+                                {formatVND(product.current_price)}
+                              </strong>
                             </span>
-                            {alert && (
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
-                                  alert.is_triggered
-                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                                }`}
-                              >
-                                {alert.is_triggered ? (
-                                  <>
-                                    <CheckCircle2 className="h-3 w-3" />
-                                    Đã chạm ngưỡng
-                                  </>
-                                ) : (
-                                  <>
-                                    <Bell className="h-3 w-3" />
-                                    {formatVND(alert.target_price)}
-                                  </>
-                                )}
-                              </span>
-                            )}
+                            <span className="text-zinc-600 dark:text-zinc-400">
+                              Đáy:{' '}
+                              <strong className="text-emerald-600 dark:text-emerald-400">
+                                {formatVND(product.lowest_price)}
+                              </strong>
+                            </span>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <input
                               type="number"
                               min={1000}
@@ -1761,8 +1742,8 @@ export function App() {
                                   [product.id]: e.target.value,
                                 }))
                               }
-                              placeholder="VD: 550000"
-                              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs tabular-nums text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500"
+                              placeholder="Mục tiêu"
+                              className="w-24 rounded-lg border border-zinc-300 bg-zinc-50 px-2 py-1 text-xs tabular-nums text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
                             />
                             <button
                               type="button"
@@ -1770,658 +1751,756 @@ export function App() {
                               disabled={
                                 savingTargetId === product.id || !isSupabaseConfigured
                               }
-                              className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+                              className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
                             >
-                              {savingTargetId === product.id ? '...' : 'Lưu'}
+                              Lưu
                             </button>
                             {alert && (
                               <button
                                 type="button"
                                 onClick={() => handleRemoveTargetPrice(product.id)}
-                                disabled={savingTargetId === product.id}
-                                title="Xóa giá mục tiêu"
-                                className="shrink-0 rounded-lg border border-zinc-300 bg-white p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                                className="rounded-lg border border-zinc-200 bg-zinc-50 p-1 text-zinc-500 hover:text-rose-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
                             )}
                           </div>
-                        </div>
-                      </div>
-
-                      <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                        <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                          <Clock className="h-3 w-3" />
-                          {formatDateTime(product.last_checked_at)}
-                        </span>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleProduct(product)}
-                            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                              product.is_active
-                                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-400'
-                                : 'border-zinc-200 bg-zinc-100 text-zinc-500 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:text-zinc-300'
-                            }`}
-                          >
-                            {product.is_active ? 'Đang bật' : 'Tạm tắt'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openPriceHistory(product)}
-                            title="Biểu đồ biến động giá"
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-amber-600 transition hover:border-amber-500/40 hover:bg-amber-500/10 dark:border-zinc-800 dark:bg-zinc-950 dark:text-amber-400"
-                          >
-                            <Activity className="h-4 w-4" />
-                          </button>
-
-                          <a
-                            href={product.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="Mở link gốc"
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:text-white"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                          </a>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteProduct(product.id)}
-                            title="Xóa sản phẩm"
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 2: RADAR TỪ KHÓA (radar_keywords) */}
-        {activeTab === 'radar' && (
-          <div className="space-y-5">
-            <form
-              onSubmit={handleAddKeyword}
-              className="grid grid-cols-1 gap-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:grid-cols-12"
-            >
-              <div className="sm:col-span-5">
-                <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                  Tên sản phẩm / Từ khóa săn
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newKeyword}
-                  onChange={(e) => setNewKeyword(e.target.value)}
-                  placeholder="VD: Loa Harman Kardon, ESP32, Tai nghe Sony..."
-                  className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                  Giá trần tối đa (VNĐ)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={10000}
-                  value={newMaxPrice}
-                  onChange={(e) => setNewMaxPrice(e.target.value)}
-                  placeholder="VD: 2500000"
-                  className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm tabular-nums text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                  Nơi tìm
-                </label>
-                <select
-                  value={newSource}
-                  onChange={(e) => setNewSource(e.target.value as RadarSource)}
-                  className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-900 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                >
-                  <option value="chotot">Chợ Tốt</option>
-                  <option value="tgdd_flashsale">TGDĐ / ĐMX</option>
-                  <option value="all">Tất cả</option>
-                </select>
-              </div>
-
-              <div className="flex items-end sm:col-span-2">
-                <button
-                  type="submit"
-                  disabled={submittingKeyword || !isSupabaseConfigured}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
-                >
-                  {submittingKeyword ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
-                  <span>Thêm Radar</span>
-                </button>
-              </div>
-            </form>
-
-            {keywords.length === 0 ? (
-              <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <Radar className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
-                <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                  Chưa có từ khóa Radar nào
-                </p>
-              </div>
-            ) : (
-              <div
-                className={
-                  viewMode === 'list'
-                    ? 'flex flex-col gap-2.5'
-                    : 'grid grid-cols-1 gap-3.5 md:grid-cols-2'
-                }
-              >
-                {keywords.map((kw) => (
-                  <div
-                    key={kw.id}
-                    className={`flex items-center justify-between gap-4 border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900 ${
-                      viewMode === 'list' ? 'rounded-xl px-4 py-3' : 'rounded-2xl p-4'
-                    }`}
-                  >
-                    <div
-                      className={`min-w-0 flex-1 ${
-                        viewMode === 'list'
-                          ? 'flex flex-wrap items-center justify-between gap-2'
-                          : ''
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                          {kw.keyword}
-                        </span>
-                        <span className="rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                          {kw.source === 'chotot'
-                            ? 'Chợ Tốt'
-                            : kw.source === 'all'
-                              ? 'Tất cả'
-                              : 'TGDĐ / ĐMX'}
-                        </span>
-                      </div>
-                      <p className={`${viewMode === 'list' ? '' : 'mt-1'} text-xs text-zinc-600 dark:text-zinc-300`}>
-                        Giá trần:{' '}
-                        <strong className="tabular-nums text-emerald-600 dark:text-emerald-400">
-                          {kw.max_price ? formatVND(kw.max_price) : 'Không giới hạn'}
-                        </strong>
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={kw.is_active}
-                        onClick={() => handleToggleKeyword(kw)}
-                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
-                          kw.is_active
-                            ? 'border-emerald-500/50 bg-emerald-500/30'
-                            : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
-                            kw.is_active ? 'translate-x-5' : 'translate-x-0'
-                          }`}
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteKeyword(kw.id)}
-                        title="Xóa từ khóa"
-                        className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: KÈO QUỶ ĐÃ BẮT ĐƯỢC (seen_deals) */}
-        {activeTab === 'deals' && (
-          <div className="space-y-4">
-            {seenDeals.length > 0 && (
-              <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <span className="text-xs text-zinc-600 dark:text-zinc-300">
-                  Hiển thị <strong className="tabular-nums text-zinc-900 dark:text-zinc-100">{seenDeals.length}</strong> kèo đã ghi nhận
-                </span>
-                <button
-                  type="button"
-                  onClick={handleClearAllSeenDeals}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-500/20 dark:text-red-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Dọn sạch tất cả</span>
-                </button>
-              </div>
-            )}
-
-            {seenDeals.length === 0 ? (
-              <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <ShoppingBag className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
-                <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                  Chưa có kèo nào được ghi nhận trong seen_deals
-                </p>
-              </div>
-            ) : viewMode === 'list' ? (
-              <div className="flex flex-col gap-2.5">
-                {seenDeals.map((deal) => {
-                  const { cleanUrl } = parseScopedDealUrl(deal.deal_url);
-                  const domainLabel =
-                    deal.source || extractDomain(cleanUrl) || 'Deal';
-                  const displayTitle =
-                    deal.title || formatDealTitleFallback(cleanUrl);
-                  const hasDiscount =
-                    typeof deal.discount_percent === 'number' &&
-                    deal.discount_percent > 0;
-
-                  return (
-                    <div
-                      key={deal.deal_url}
-                      className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-3.5 shadow-sm transition hover:border-amber-500/50 dark:border-zinc-800 dark:bg-zinc-900 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        {deal.image_url && (
-                          <img
-                            src={deal.image_url}
-                            alt={displayTitle}
-                            className="h-11 w-11 shrink-0 rounded-lg border border-zinc-200 object-cover dark:border-zinc-800"
-                            loading="lazy"
-                          />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
-                              {domainLabel}
-                            </span>
-                            {hasDiscount && (
-                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-amber-700 dark:text-amber-400">
-                                -{deal.discount_percent}%
-                              </span>
-                            )}
-                            <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                              {formatDateTime(deal.created_at)}
-                            </span>
-                          </div>
-                          <h3 className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                            {displayTitle}
-                          </h3>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2.5">
-                        {deal.price && (
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                              {formatVND(deal.price)}
-                            </span>
-                            {deal.original_price && (
-                              <span className="text-xs tabular-nums text-zinc-400 line-through dark:text-zinc-500">
-                                {formatVND(deal.original_price)}
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        <a
-                          href={cleanUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
-                        >
-                          <span>Chốt đơn</span>
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSeenDeal(deal.deal_url)}
-                          title="Xóa kèo này"
-                          className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {seenDeals.map((deal) => {
-                  const { cleanUrl } = parseScopedDealUrl(deal.deal_url);
-                  const domainLabel =
-                    deal.source || extractDomain(cleanUrl) || 'Deal';
-                  const displayTitle =
-                    deal.title || formatDealTitleFallback(cleanUrl);
-                  const hasDiscount =
-                    typeof deal.discount_percent === 'number' &&
-                    deal.discount_percent > 0;
-
-                  return (
-                    <div
-                      key={deal.deal_url}
-                      className="flex h-full flex-col justify-between rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm transition hover:border-amber-500/50 dark:border-zinc-800 dark:bg-zinc-900"
-                    >
-                      <div>
-                        <div className="mb-2.5 flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
-                            <Globe className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
-                            {domainLabel}
-                          </span>
 
                           <div className="flex items-center gap-1.5">
-                            {hasDiscount && (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-bold tabular-nums text-amber-700 dark:text-amber-400">
-                                -{deal.discount_percent}%
-                              </span>
-                            )}
                             <button
                               type="button"
-                              onClick={() => handleDeleteSeenDeal(deal.deal_url)}
-                              title="Xóa kèo này"
-                              className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
+                              onClick={() => handleToggleProduct(product)}
+                              className={`rounded-lg border px-2 py-1 text-xs font-medium transition ${
+                                product.is_active
+                                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                  : 'border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950'
+                              }`}
+                            >
+                              {product.is_active ? 'Bật' : 'Tắt'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openPriceHistory(product)}
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-amber-600 hover:border-amber-500/40 dark:border-zinc-800 dark:bg-zinc-950 dark:text-amber-400"
+                            >
+                              <Activity className="h-3.5 w-3.5" />
+                            </button>
+                            <a
+                              href={product.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-600 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:text-white"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProduct(product.id)}
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-500 hover:border-red-500/40 hover:text-red-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:text-red-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         </div>
-
-                        <div className="flex gap-3">
-                          {deal.image_url && (
-                            <img
-                              src={deal.image_url}
-                              alt={displayTitle}
-                              className="h-16 w-16 shrink-0 rounded-xl border border-zinc-200 object-cover dark:border-zinc-800"
-                              loading="lazy"
-                            />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <h3 className="line-clamp-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                              {displayTitle}
-                            </h3>
-                            {deal.price ? (
-                              <div className="mt-1.5 flex items-baseline gap-2">
-                                <span className="text-base font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                                  {formatVND(deal.price)}
-                                </span>
-                                {deal.original_price && (
-                                  <span className="text-xs tabular-nums text-zinc-400 line-through dark:text-zinc-500">
-                                    {formatVND(deal.original_price)}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <p className="mt-1.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
-                                {cleanUrl}
-                              </p>
-                            )}
-                          </div>
-                        </div>
                       </div>
-
-                      <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                        <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                          <Clock className="h-3 w-3" />
-                          {formatDateTime(deal.created_at)}
-                        </span>
-
-                        <a
-                          href={cleanUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
-                        >
-                          <span>Chốt đơn</span>
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: NGUỒN SĂN (hunt_sources) */}
-        {activeTab === 'sources' && (
-          <div className="space-y-5">
-            <form
-              onSubmit={handleAddSource}
-              className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
-                <Plus className="h-3.5 w-3.5 text-amber-600 dark:text-amber-500" />
-                <span>Thêm Web Tìm Kiếm Mới</span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-3">
-                  <input
-                    type="text"
-                    required
-                    value={sourceName}
-                    onChange={(e) => setSourceName(e.target.value)}
-                    placeholder="Tên nguồn (VD: Nshop Xả Kho)"
-                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                  />
+                    );
+                  })}
                 </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {products.map((product) => {
+                    const isAtBottom =
+                      product.current_price !== null &&
+                      product.lowest_price !== null &&
+                      product.current_price <= product.lowest_price;
+                    const alert = alertsByProduct[product.id];
+                    const domainLabel =
+                      product.source || extractDomain(product.url) || 'unknown';
 
-                <div className="sm:col-span-5">
-                  <input
-                    type="url"
-                    required
-                    value={sourceUrl}
-                    onChange={(e) => setSourceUrl(e.target.value)}
-                    placeholder="https://nshopvn.com/khuyen-mai/..."
-                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
-                  />
-                </div>
-
-                <div className="relative sm:col-span-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={sourceMinDiscount}
-                    onChange={(e) => setSourceMinDiscount(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pr-8 pl-3.5 text-sm tabular-nums text-zinc-900 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                  />
-                  <Percent className="pointer-events-none absolute top-1/2 right-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submittingSource || !isSupabaseConfigured}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white sm:col-span-2"
-                >
-                  {submittingSource ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
-                  <span>Thêm nguồn</span>
-                </button>
-              </div>
-            </form>
-
-            {huntSources.length === 0 ? (
-              <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <Power className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
-                <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                  Chưa có nguồn săn kèo nào
-                </p>
-              </div>
-            ) : viewMode === 'list' ? (
-              <div className="flex flex-col gap-2.5">
-                {huntSources.map((src) => (
-                  <div
-                    key={src.id}
-                    className={`flex flex-col gap-3 rounded-xl border bg-white px-4 py-3 shadow-sm transition dark:bg-zinc-900 sm:flex-row sm:items-center sm:justify-between ${
-                      src.is_active
-                        ? 'border-emerald-500/40'
-                        : 'border-zinc-200 dark:border-zinc-800'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                          {src.name}
-                        </span>
-                        <span className="rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                          {src.source_type}
-                        </span>
-                        {src.min_discount > 0 && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-700 dark:text-amber-400">
-                            &ge; {src.min_discount}%
-                          </span>
-                        )}
-                      </div>
-                      <a
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate text-xs text-zinc-600 hover:text-amber-600 dark:text-zinc-400 dark:hover:text-amber-400"
-                      >
-                        <span className="truncate">{src.url}</span>
-                        <ExternalLink className="h-3 w-3 shrink-0" />
-                      </a>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span
-                        className={`text-xs font-medium ${
-                          src.is_active
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-zinc-500 dark:text-zinc-400'
-                        }`}
-                      >
-                        {src.is_active ? 'Đang bật' : 'Đang tắt'}
-                      </span>
-
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={src.is_active}
-                        onClick={() => handleToggleHuntSource(src)}
-                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
-                          src.is_active
-                            ? 'border-emerald-500/50 bg-emerald-500/35'
-                            : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
+                    return (
+                      <div
+                        key={product.id}
+                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border bg-white/85 p-4 pl-5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 ${
+                          product.is_active
+                            ? isAtBottom
+                              ? 'border-emerald-500/50'
+                              : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700'
+                            : 'border-zinc-200/70 opacity-70 dark:border-zinc-800/70'
                         }`}
                       >
                         <span
-                          className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
-                            src.is_active ? 'translate-x-5' : 'translate-x-0'
+                          className={`absolute top-0 bottom-0 left-0 w-1 ${
+                            product.is_active ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-700'
                           }`}
                         />
-                      </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHuntSource(src.id)}
-                        title="Xóa nguồn săn"
-                        className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {huntSources.map((src) => {
-                  const isChototAuto = src.source_type === 'chotot_auto';
-                  return (
-                    <div
-                      key={src.id}
-                      className={`flex h-full flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm transition dark:bg-zinc-900 ${
-                        src.is_active
-                          ? 'border-emerald-500/40'
-                          : 'border-zinc-200 dark:border-zinc-800'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                              <span className="rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
-                                {src.source_type}
+                        <div>
+                          <div className="flex gap-3.5">
+                            <div className="h-18 w-18 shrink-0 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+                              {product.image_url ? (
+                                <img
+                                  src={product.image_url}
+                                  alt={product.title || 'Sản phẩm'}
+                                  className="h-full w-full object-cover"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-zinc-400 dark:text-zinc-600">
+                                  <Package className="h-6 w-6" />
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                                <SiteFavicon url={product.url} />
+                                <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                                  {domainLabel}
+                                </span>
+
+                                {isAtBottom && (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    <Flame className="h-3 w-3" />
+                                    ĐÁY LỊCH SỬ
+                                  </span>
+                                )}
+                              </div>
+
+                              <h3
+                                className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-100"
+                                title={product.title || product.url}
+                              >
+                                {product.title || 'Đang chờ quét giá...'}
+                              </h3>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-zinc-200 bg-zinc-50/90 p-3 dark:border-zinc-800 dark:bg-zinc-950/70">
+                            <div>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Hiện tại</p>
+                              <p className="mt-0.5 text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                                {formatVND(product.current_price)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá đáy</p>
+                              <p className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                                {formatVND(product.lowest_price)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá đỉnh</p>
+                              <p className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-700 dark:text-zinc-300">
+                                {formatVND(product.highest_price)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/90 p-3 dark:border-zinc-800 dark:bg-zinc-950/60">
+                            <div className="mb-2 flex items-center justify-between text-xs">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-zinc-600 dark:text-zinc-300">
+                                <Target className="h-3.5 w-3.5 text-amber-600 dark:text-amber-500" />
+                                Giá mục tiêu
                               </span>
-                              {src.min_discount > 0 && (
-                                <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-700 dark:text-amber-400">
-                                  Giảm &ge; {src.min_discount}%
+                              {alert && (
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                    alert.is_triggered
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                  }`}
+                                >
+                                  {alert.is_triggered ? (
+                                    <>
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Đã chạm ngưỡng
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Bell className="h-3 w-3" />
+                                      {formatVND(alert.target_price)}
+                                    </>
+                                  )}
                                 </span>
                               )}
                             </div>
-                            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                              {src.name}
-                            </h3>
-                          </div>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min={1000}
+                                step={1000}
+                                value={targetInputs[product.id] ?? ''}
+                                onChange={(e) =>
+                                  setTargetInputs((prev) => ({
+                                    ...prev,
+                                    [product.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="VD: 550000"
+                                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs tabular-nums text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveTargetPrice(product.id)}
+                                disabled={
+                                  savingTargetId === product.id || !isSupabaseConfigured
+                                }
+                                className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+                              >
+                                {savingTargetId === product.id ? '...' : 'Lưu'}
+                              </button>
+                              {alert && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveTargetPrice(product.id)}
+                                  disabled={savingTargetId === product.id}
+                                  className="shrink-0 rounded-lg border border-zinc-300 bg-white p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                          <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                            <Clock className="h-3 w-3" />
+                            {formatDateTime(product.last_checked_at)}
+                          </span>
+
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              role="switch"
-                              aria-checked={src.is_active}
-                              onClick={() => handleToggleHuntSource(src)}
-                              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
-                                src.is_active
-                                  ? 'border-emerald-500/50 bg-emerald-500/35'
-                                  : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
+                              onClick={() => handleToggleProduct(product)}
+                              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                                product.is_active
+                                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-400'
+                                  : 'border-zinc-200 bg-zinc-100 text-zinc-500 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:text-zinc-300'
                               }`}
                             >
-                              <span
-                                className={`inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow transition ${
-                                  src.is_active ? 'translate-x-5' : 'translate-x-0'
-                                }`}
-                              />
+                              {product.is_active ? 'Đang bật' : 'Tạm tắt'}
                             </button>
 
                             <button
                               type="button"
-                              onClick={() => handleDeleteHuntSource(src.id)}
-                              title="Xóa nguồn săn"
-                              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
+                              onClick={() => openPriceHistory(product)}
+                              title="Biểu đồ biến động giá"
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-amber-600 transition hover:border-amber-500/40 hover:bg-amber-500/10 dark:border-zinc-800 dark:bg-zinc-950 dark:text-amber-400"
+                            >
+                              <Activity className="h-4 w-4" />
+                            </button>
+
+                            <a
+                              href={product.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Mở link gốc"
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:text-white"
+                            >
+                              <ExternalLink className="h-4 w-4" />
+                            </a>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProduct(product.id)}
+                              title="Xóa sản phẩm"
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
                         </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
-                        <a
-                          href={src.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-2.5 inline-flex max-w-full items-center gap-1.5 truncate text-xs text-zinc-600 hover:text-amber-600 dark:text-zinc-400 dark:hover:text-amber-400"
-                        >
-                          <Globe className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{src.url}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                        </a>
+          {/* TAB 2: RADAR TỪ KHÓA */}
+          {activeTab === 'radar' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleAddKeyword}
+                className="grid grid-cols-1 gap-3 rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75 sm:grid-cols-12"
+              >
+                <div className="sm:col-span-5">
+                  <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                    Tên sản phẩm / Từ khóa săn
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newKeyword}
+                    onChange={(e) => setNewKeyword(e.target.value)}
+                    placeholder="VD: Loa Harman Kardon, ESP32, Tai nghe Sony..."
+                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                    Giá trần tối đa (VNĐ)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={newMaxPrice}
+                    onChange={(e) => setNewMaxPrice(e.target.value)}
+                    placeholder="VD: 2500000"
+                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm tabular-nums text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                    Nơi tìm
+                  </label>
+                  <select
+                    value={newSource}
+                    onChange={(e) => setNewSource(e.target.value as RadarSource)}
+                    className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-900 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  >
+                    <option value="chotot">Chợ Tốt</option>
+                    <option value="tgdd_flashsale">TGDĐ / ĐMX</option>
+                    <option value="all">Tất cả</option>
+                  </select>
+                </div>
+
+                <div className="flex items-end sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={submittingKeyword || !isSupabaseConfigured}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+                  >
+                    {submittingKeyword ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Plus className="h-4 w-4" />
+                    )}
+                    <span>Thêm Radar</span>
+                  </button>
+                </div>
+              </form>
+
+              {keywords.length === 0 ? (
+                <div className="rounded-2xl border border-zinc-200 bg-white/85 p-12 text-center shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/75">
+                  <Radar className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
+                  <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
+                    Chưa có từ khóa Radar nào
+                  </p>
+                </div>
+              ) : (
+                <div
+                  className={
+                    viewMode === 'list'
+                      ? 'flex flex-col gap-2.5'
+                      : 'grid grid-cols-1 gap-3.5 md:grid-cols-2'
+                  }
+                >
+                  {keywords.map((kw) => (
+                    <div
+                      key={kw.id}
+                      className={`relative flex items-center justify-between gap-4 overflow-hidden border bg-white/85 pl-5 shadow-sm backdrop-blur-xl dark:border-t-white/10 dark:bg-zinc-900/75 ${
+                        viewMode === 'list' ? 'rounded-xl py-3 pr-4' : 'rounded-2xl py-4 pr-4'
+                      } ${
+                        kw.is_active
+                          ? 'border-zinc-200 dark:border-zinc-800'
+                          : 'border-zinc-200/70 opacity-70 dark:border-zinc-800/70'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0 bottom-0 left-0 w-1 ${
+                          kw.is_active ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-700'
+                        }`}
+                      />
+                      <div
+                        className={`min-w-0 flex-1 ${
+                          viewMode === 'list'
+                            ? 'flex flex-wrap items-center justify-between gap-2'
+                            : ''
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                            {kw.keyword}
+                          </span>
+                          <span className="rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
+                            {kw.source === 'chotot'
+                              ? 'Chợ Tốt'
+                              : kw.source === 'all'
+                                ? 'Tất cả'
+                                : 'TGDĐ / ĐMX'}
+                          </span>
+                        </div>
+                        <p className={`${viewMode === 'list' ? '' : 'mt-1'} text-xs text-zinc-600 dark:text-zinc-300`}>
+                          Giá trần:{' '}
+                          <strong className="tabular-nums text-emerald-600 dark:text-emerald-400">
+                            {kw.max_price ? formatVND(kw.max_price) : 'Không giới hạn'}
+                          </strong>
+                        </p>
                       </div>
 
-                      <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={kw.is_active}
+                          onClick={() => handleToggleKeyword(kw)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
+                            kw.is_active
+                              ? 'border-emerald-500/50 bg-emerald-500/30'
+                              : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
+                              kw.is_active ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteKeyword(kw.id)}
+                          title="Xóa từ khóa"
+                          className="rounded-lg border border-zinc-200 bg-zinc-50 p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: KÈO QUỶ (seen_deals) */}
+          {activeTab === 'deals' && (
+            <div className="space-y-4">
+              {seenDeals.length > 0 && (
+                <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white/85 px-4 py-2.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75">
+                  <span className="text-xs text-zinc-600 dark:text-zinc-300">
+                    Hiển thị <strong className="tabular-nums text-zinc-900 dark:text-zinc-100">{seenDeals.length}</strong> kèo đã ghi nhận
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClearAllSeenDeals}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-500/20 dark:text-red-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Dọn sạch tất cả</span>
+                  </button>
+                </div>
+              )}
+
+              {seenDeals.length === 0 ? (
+                <div className="rounded-2xl border border-zinc-200 bg-white/85 p-12 text-center shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/75">
+                  <ShoppingBag className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
+                  <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
+                    Chưa có kèo nào được ghi nhận trong seen_deals
+                  </p>
+                </div>
+              ) : viewMode === 'list' ? (
+                <div className="flex flex-col gap-2.5">
+                  {seenDeals.map((deal) => {
+                    const { cleanUrl } = parseScopedDealUrl(deal.deal_url);
+                    const domainLabel =
+                      deal.source || extractDomain(cleanUrl) || 'Deal';
+                    const displayTitle =
+                      deal.title || formatDealTitleFallback(cleanUrl);
+                    const hasDiscount =
+                      typeof deal.discount_percent === 'number' &&
+                      deal.discount_percent > 0;
+
+                    return (
+                      <div
+                        key={deal.deal_url}
+                        className="relative flex flex-col gap-3 overflow-hidden rounded-xl border border-zinc-200 bg-white/85 p-3.5 pl-4.5 shadow-sm backdrop-blur-xl transition hover:border-amber-500/50 dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <span className="absolute top-0 bottom-0 left-0 w-1 bg-amber-500" />
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          {deal.image_url && (
+                            <img
+                              src={deal.image_url}
+                              alt={displayTitle}
+                              className="h-11 w-11 shrink-0 rounded-lg border border-zinc-200 object-cover dark:border-zinc-800"
+                              loading="lazy"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
+                              <SiteFavicon url={cleanUrl} />
+                              <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                                {domainLabel}
+                              </span>
+                              {hasDiscount && (
+                                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                                  -{deal.discount_percent}%
+                                </span>
+                              )}
+                              <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                                {formatDateTime(deal.created_at)}
+                              </span>
+                            </div>
+                            <h3 className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                              {displayTitle}
+                            </h3>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2.5">
+                          {deal.price && (
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                                {formatVND(deal.price)}
+                              </span>
+                              {deal.original_price && (
+                                <span className="text-xs tabular-nums text-zinc-400 line-through dark:text-zinc-500">
+                                  {formatVND(deal.original_price)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          <a
+                            href={cleanUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                          >
+                            <span>Chốt đơn</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSeenDeal(deal.deal_url)}
+                            className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {seenDeals.map((deal) => {
+                    const { cleanUrl } = parseScopedDealUrl(deal.deal_url);
+                    const domainLabel =
+                      deal.source || extractDomain(cleanUrl) || 'Deal';
+                    const displayTitle =
+                      deal.title || formatDealTitleFallback(cleanUrl);
+                    const hasDiscount =
+                      typeof deal.discount_percent === 'number' &&
+                      deal.discount_percent > 0;
+
+                    return (
+                      <div
+                        key={deal.deal_url}
+                        className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200 bg-white/85 p-4 pl-5 shadow-sm backdrop-blur-xl transition hover:border-amber-500/50 dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75"
+                      >
+                        <span className="absolute top-0 bottom-0 left-0 w-1 bg-amber-500" />
+                        <div>
+                          <div className="mb-2.5 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                              <SiteFavicon url={cleanUrl} />
+                              {domainLabel}
+                            </span>
+
+                            <div className="flex items-center gap-1.5">
+                              {hasDiscount && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                                  -{deal.discount_percent}%
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSeenDeal(deal.deal_url)}
+                                className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-3">
+                            {deal.image_url && (
+                              <img
+                                src={deal.image_url}
+                                alt={displayTitle}
+                                className="h-16 w-16 shrink-0 rounded-xl border border-zinc-200 object-cover dark:border-zinc-800"
+                                loading="lazy"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <h3 className="line-clamp-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                {displayTitle}
+                              </h3>
+                              {deal.price ? (
+                                <div className="mt-1.5 flex items-baseline gap-2">
+                                  <span className="text-base font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                                    {formatVND(deal.price)}
+                                  </span>
+                                  {deal.original_price && (
+                                    <span className="text-xs tabular-nums text-zinc-400 line-through dark:text-zinc-500">
+                                      {formatVND(deal.original_price)}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="mt-1.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                                  {cleanUrl}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                          <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                            <Clock className="h-3 w-3" />
+                            {formatDateTime(deal.created_at)}
+                          </span>
+
+                          <a
+                            href={cleanUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                          >
+                            <span>Chốt đơn</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: NGUỒN SĂN (hunt_sources) */}
+          {activeTab === 'sources' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleAddSource}
+                className="rounded-2xl border border-zinc-200 bg-white/85 p-3.5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:border-t-white/10 dark:bg-zinc-900/75"
+              >
+                <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                  <Plus className="h-3.5 w-3.5 text-amber-600 dark:text-amber-500" />
+                  <span>Thêm Web Tìm Kiếm Mới</span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-3">
+                    <input
+                      type="text"
+                      required
+                      value={sourceName}
+                      onChange={(e) => setSourceName(e.target.value)}
+                      placeholder="Tên nguồn (VD: Nshop Xả Kho)"
+                      className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-5">
+                    <input
+                      type="url"
+                      required
+                      value={sourceUrl}
+                      onChange={(e) => setSourceUrl(e.target.value)}
+                      placeholder="https://nshopvn.com/khuyen-mai/..."
+                      className="w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                    />
+                  </div>
+
+                  <div className="relative sm:col-span-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      value={sourceMinDiscount}
+                      onChange={(e) => setSourceMinDiscount(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pr-8 pl-3.5 text-sm tabular-nums text-zinc-900 outline-none focus:border-amber-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    />
+                    <Percent className="pointer-events-none absolute top-1/2 right-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submittingSource || !isSupabaseConfigured}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white sm:col-span-2"
+                  >
+                    {submittingSource ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Plus className="h-4 w-4" />
+                    )}
+                    <span>Thêm nguồn</span>
+                  </button>
+                </div>
+              </form>
+
+              {huntSources.length === 0 ? (
+                <div className="rounded-2xl border border-zinc-200 bg-white/85 p-12 text-center shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/75">
+                  <Power className="mx-auto mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
+                  <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
+                    Chưa có nguồn săn kèo nào
+                  </p>
+                </div>
+              ) : viewMode === 'list' ? (
+                <div className="flex flex-col gap-2.5">
+                  {huntSources.map((src) => (
+                    <div
+                      key={src.id}
+                      className={`relative flex flex-col gap-3 overflow-hidden rounded-xl border bg-white/85 px-4 py-3 pl-5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 sm:flex-row sm:items-center sm:justify-between ${
+                        src.is_active
+                          ? 'border-emerald-500/40'
+                          : 'border-zinc-200 opacity-70 dark:border-zinc-800'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0 bottom-0 left-0 w-1 ${
+                          src.is_active ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-700'
+                        }`}
+                      />
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <SiteFavicon url={src.url} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                              {src.name}
+                            </span>
+                            <span className="rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
+                              {src.source_type}
+                            </span>
+                            {src.min_discount > 0 && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                                &ge; {src.min_discount}%
+                              </span>
+                            )}
+                          </div>
+                          <a
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate text-xs text-zinc-600 hover:text-amber-600 dark:text-zinc-400 dark:hover:text-amber-400"
+                          >
+                            <span className="truncate">{src.url}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
                         <span
                           className={`text-xs font-medium ${
                             src.is_active
@@ -2429,20 +2508,140 @@ export function App() {
                               : 'text-zinc-500 dark:text-zinc-400'
                           }`}
                         >
-                          {src.is_active
-                            ? '● Đang bật quét tự động'
-                            : isChototAuto
-                              ? '○ Đang tắt (Chống tin rác)'
-                              : '○ Đang tắt'}
+                          {src.is_active ? 'Đang bật' : 'Đang tắt'}
                         </span>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={src.is_active}
+                          onClick={() => handleToggleHuntSource(src)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
+                            src.is_active
+                              ? 'border-emerald-500/50 bg-emerald-500/35'
+                              : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
+                              src.is_active ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteHuntSource(src.id)}
+                          title="Xóa nguồn săn"
+                          className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {huntSources.map((src) => {
+                    const isChototAuto = src.source_type === 'chotot_auto';
+                    return (
+                      <div
+                        key={src.id}
+                        className={`relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border bg-white/85 p-4 pl-5 shadow-sm backdrop-blur-xl transition dark:border-t-white/10 dark:bg-zinc-900/75 ${
+                          src.is_active
+                            ? 'border-emerald-500/40'
+                            : 'border-zinc-200 opacity-75 dark:border-zinc-800'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0 bottom-0 left-0 w-1 ${
+                            src.is_active ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-700'
+                          }`}
+                        />
+                        <div>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                                <SiteFavicon url={src.url} />
+                                <span className="rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
+                                  {src.source_type}
+                                </span>
+                                {src.min_discount > 0 && (
+                                  <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                                    &ge; {src.min_discount}%
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                                {src.name}
+                              </h3>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={src.is_active}
+                                onClick={() => handleToggleHuntSource(src)}
+                                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
+                                  src.is_active
+                                    ? 'border-emerald-500/50 bg-emerald-500/35'
+                                    : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow transition ${
+                                    src.is_active ? 'translate-x-5' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteHuntSource(src.id)}
+                                title="Xóa nguồn săn"
+                                className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:text-zinc-400 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <a
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2.5 inline-flex max-w-full items-center gap-1.5 truncate text-xs text-zinc-600 hover:text-amber-600 dark:text-zinc-400 dark:hover:text-amber-400"
+                          >
+                            <span className="truncate">{src.url}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                          <span
+                            className={`text-xs font-medium ${
+                              src.is_active
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-zinc-500 dark:text-zinc-400'
+                            }`}
+                          >
+                            {src.is_active
+                              ? '● Đang bật quét tự động'
+                              : isChototAuto
+                                ? '○ Đang tắt (Chống tin rác)'
+                                : '○ Đang tắt'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
       </div>
 
       {/* Personal Discord Webhook Modal */}

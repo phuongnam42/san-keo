@@ -1,6 +1,6 @@
 [package]
 name = "deal-hunter"
-version = "1.0.2"
+version = "1.0.3"
 description = "Deal Hunter 24/7 Desktop Application"
 authors = ["phuongnam42"]
 edition = "2021"
