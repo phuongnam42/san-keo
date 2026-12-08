@@ -1,6 +1,7 @@
 app/node_modules/
 app/dist/
 app/release/
+app/src-tauri/target/
 app/android/.gradle/
 app/android/app/build/
 app/android/build/

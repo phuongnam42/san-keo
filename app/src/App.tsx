@@ -57,7 +57,7 @@ import type {
   UserSettings,
 } from './types';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 const GITHUB_RELEASES_API =
   'https://api.github.com/repos/phuongnam42/san-keo/releases/latest';
 
