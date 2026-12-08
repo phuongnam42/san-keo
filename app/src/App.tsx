@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   Activity,
@@ -187,26 +187,45 @@ export function App() {
 
   const detectedDomain = useMemo(() => extractDomain(newUrl), [newUrl]);
   const currentUserId = session?.user?.id ?? null;
+  const seedingLockRef = useRef<Set<string>>(new Set());
 
   const seedDefaultHuntSources = useCallback(async (userId: string) => {
     if (!supabase) return [];
     const seedKey = `seeded_sources_${userId}`;
-    if (localStorage.getItem(seedKey)) return [];
-
-    const payload = DEFAULT_HUNT_SOURCES.map((item) => ({
-      ...item,
-      user_id: userId,
-    }));
-    const { data, error } = await supabase
-      .from('hunt_sources')
-      .insert(payload)
-      .select();
-
-    if (!error) {
-      localStorage.setItem(seedKey, '1');
-      return (data ?? []) as HuntSource[];
+    if (seedingLockRef.current.has(userId) || localStorage.getItem(seedKey)) {
+      return [];
     }
-    return [];
+
+    seedingLockRef.current.add(userId);
+    try {
+      const { count, error: countError } = await supabase
+        .from('hunt_sources')
+        .select('id', { count: 'exact', head: true });
+
+      if (countError || (count !== null && count > 0)) {
+        if (!countError && count && count > 0) {
+          localStorage.setItem(seedKey, '1');
+        }
+        return [];
+      }
+
+      const payload = DEFAULT_HUNT_SOURCES.map((item) => ({
+        ...item,
+        user_id: userId,
+      }));
+      const { data, error } = await supabase
+        .from('hunt_sources')
+        .insert(payload)
+        .select();
+
+      if (!error) {
+        localStorage.setItem(seedKey, '1');
+        return (data ?? []) as HuntSource[];
+      }
+      return [];
+    } finally {
+      seedingLockRef.current.delete(userId);
+    }
   }, []);
 
   useEffect(() => {
@@ -1720,7 +1739,6 @@ export function App() {
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {huntSources.map((src) => {
-                  const isCustom = src.source_type === 'custom_web';
                   const isChototAuto = src.source_type === 'chotot_auto';
                   return (
                     <div
@@ -1747,23 +1765,34 @@ export function App() {
                             </h3>
                           </div>
 
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={src.is_active}
-                            onClick={() => handleToggleHuntSource(src)}
-                            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
-                              src.is_active
-                                ? 'border-emerald-500/50 bg-emerald-500/35'
-                                : 'border-zinc-700 bg-zinc-800'
-                            }`}
-                          >
-                            <span
-                              className={`inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow transition ${
-                                src.is_active ? 'translate-x-5' : 'translate-x-0'
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={src.is_active}
+                              onClick={() => handleToggleHuntSource(src)}
+                              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors ${
+                                src.is_active
+                                  ? 'border-emerald-500/50 bg-emerald-500/35'
+                                  : 'border-zinc-700 bg-zinc-800'
                               }`}
-                            />
-                          </button>
+                            >
+                              <span
+                                className={`inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow transition ${
+                                  src.is_active ? 'translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteHuntSource(src.id)}
+                              title="Xóa nguồn săn"
+                              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
 
                         <a
@@ -1790,17 +1819,6 @@ export function App() {
                               ? '○ Đang tắt (Chống tin rác)'
                               : '○ Đang tắt'}
                         </span>
-
-                        {isCustom && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteHuntSource(src.id)}
-                            title="Xóa nguồn tự thêm"
-                            className="rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-500 transition hover:border-rose-500/40 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
                       </div>
                     </div>
                   );

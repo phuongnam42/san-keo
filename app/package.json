@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "electron:build": "vite build && electron-builder --win portable"
+    "electron:build": "vite build && electron-builder --win nsis"
   },
   "build": {
     "appId": "com.phuongnam.dealhunter",
@@ -23,8 +23,14 @@
       "build/icon.png"
     ],
     "win": {
-      "target": "portable",
+      "target": "nsis",
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     }
   },
   "dependencies": {
