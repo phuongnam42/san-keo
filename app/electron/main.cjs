@@ -7,8 +7,9 @@ function createWindow() {
     height: 840,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#070b14',
-    title: 'Deal Hunter 24/7',
+    backgroundColor: '#09090B',
+    title: 'Deal Hunter',
+    icon: path.join(__dirname, '../build/icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
