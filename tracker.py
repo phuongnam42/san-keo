@@ -11,13 +11,41 @@ from playwright.sync_api import sync_playwright
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://ruyvhyrarpbhojhgernr.supabase.co")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "sb_secret_keFXgaqSLaqxjclF-RpY0g_OYelW4ke")
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1579541288611610695/KQ23NdNd3ui0qzZURSrlR7J3eIeg3xO7hy9sv6L2HEFNDRMz2Z_66kQMpoF-RFGiFvgw")
+ADMIN_USER_ID = os.environ.get("ADMIN_USER_ID", "")
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+user_webhooks: dict[str, str] = {}
 
-def send_discord_embed(embed: dict):
-    if not DISCORD_WEBHOOK_URL or "discord.com" not in DISCORD_WEBHOOK_URL:
+
+def load_user_webhooks() -> dict[str, str]:
+    global user_webhooks
+    try:
+        rows = supabase.table("user_settings").select("user_id, discord_webhook_url").execute().data or []
+        user_webhooks = {
+            row["user_id"]: row["discord_webhook_url"]
+            for row in rows
+            if row.get("user_id") and row.get("discord_webhook_url")
+        }
+        print(f"🔑 Đã tải {len(user_webhooks)} Webhook Discord riêng của user.")
+    except Exception as e:
+        print(f"⚠️ Không thể tải user_settings: {e}")
+        user_webhooks = {}
+    return user_webhooks
+
+
+def send_discord_for_user(user_id: str | None, embed: dict):
+    webhook = user_webhooks.get(user_id) if user_id else None
+    if not webhook:
+        if user_id is None or (ADMIN_USER_ID and user_id == ADMIN_USER_ID):
+            webhook = DISCORD_WEBHOOK_URL
+        else:
+            return
+    if not webhook or "discord.com" not in webhook:
         return
-    requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
+    try:
+        requests.post(webhook, json={"embeds": [embed]}, timeout=10)
+    except Exception as e:
+        print(f"⚠️ Lỗi gửi Discord ({user_id}): {e}")
 
 NOISE_KEYWORDS = ("trả góp", "/tháng", "voucher", "giảm thêm")
 
@@ -199,82 +227,97 @@ def extract_price_from_page(page, url: str):
     raise ValueError("Không tìm thấy giá")
 
 def run_watchlist(page):
-    """Luồng 1: Canh giá theo danh sách link chỉ định"""
+    """Luồng 1: Canh giá theo danh sách link chỉ định (gom nhóm theo URL để tối ưu tốc độ)"""
     products = supabase.table("products").select("*").eq("is_active", True).execute().data
-    print(f"=== [1] CANH LINK CHỈ ĐỊNH ({len(products)} món) ===")
-
+    grouped: dict[str, list[dict]] = {}
     for item in products:
+        grouped.setdefault(item["url"], []).append(item)
+
+    print(f"=== [1] CANH LINK CHỈ ĐỊNH ({len(products)} món / {len(grouped)} URL duy nhất) ===")
+
+    for url, items in grouped.items():
         try:
-            data = extract_price_from_page(page, item["url"])
+            data = extract_price_from_page(page, url)
             new_price = data["price"]
-            old_price = item["current_price"]
-            lowest = item["lowest_price"] or new_price
-            highest = item["highest_price"] or new_price
-
-            print(f"✅ {data['title']} | Mới: {new_price:,}đ | Cũ: {old_price}")
-
-            if old_price != new_price:
-                supabase.table("price_history").insert({"product_id": item["id"], "price": new_price}).execute()
-                if old_price and new_price < old_price:
-                    diff = old_price - new_price
-                    is_low = new_price <= lowest
-                    embed = {
-                        "title": f"{'🔥 CHẠM ĐÁY LỊCH SỬ!' if is_low else '📉 KÈO GIẢM GIÁ!'} {data['title']}",
-                        "url": item["url"],
-                        "color": 15548997 if is_low else 5763719,
-                        "fields": [
-                            {"name": "💰 Giá mới", "value": f"**{new_price:,}đ**", "inline": True},
-                            {"name": "🏷️ Giá cũ", "value": f"~~{old_price:,}đ~~ (-{diff:,}đ)", "inline": True},
-                            {"name": "📊 Đáy lịch sử", "value": f"{min(lowest, new_price):,}đ", "inline": True},
-                        ]
-                    }
-                    if data["image_url"]:
-                        embed["thumbnail"] = {"url": data["image_url"]}
-                    send_discord_embed(embed)
-
-            supabase.table("products").update({
-                "title": data["title"] or item["title"],
-                "image_url": data["image_url"] or item["image_url"],
-                "current_price": new_price,
-                "lowest_price": min(lowest, new_price),
-                "highest_price": max(highest, new_price),
-                "last_checked_at": datetime.now(timezone.utc).isoformat()
-            }).eq("id", item["id"]).execute()
-
-            # Kiểm tra ngưỡng giá mục tiêu trong bảng alerts
-            alerts = (
-                supabase.table("alerts")
-                .select("*")
-                .eq("product_id", item["id"])
-                .eq("is_triggered", False)
-                .execute()
-                .data
-            )
-            for alert in alerts:
-                target_price = alert.get("target_price")
-                if target_price is not None and new_price <= target_price:
-                    saved = target_price - new_price
-                    target_embed = {
-                        "title": f"🎯 CHẠM GIÁ MỤC TIÊU! {data['title']}",
-                        "url": item["url"],
-                        "color": 16753920,
-                        "fields": [
-                            {"name": "💰 Giá hiện tại", "value": f"**{new_price:,}đ**", "inline": True},
-                            {"name": "🎯 Giá mục tiêu", "value": f"{target_price:,}đ", "inline": True},
-                            {"name": "🔥 Rẻ hơn mục tiêu", "value": f"-{saved:,}đ" if saved > 0 else "Đúng giá mục tiêu", "inline": True},
-                            {"name": "📊 Đáy lịch sử", "value": f"{min(lowest, new_price):,}đ", "inline": True},
-                        ],
-                    }
-                    if data["image_url"]:
-                        target_embed["thumbnail"] = {"url": data["image_url"]}
-                    send_discord_embed(target_embed)
-                    supabase.table("alerts").update({"is_triggered": True}).eq("id", alert["id"]).execute()
-                    print(f"🎯 Đã chạm giá mục tiêu ({target_price:,}đ) cho {data['title']}")
+            print(f"✅ {data['title']} | Mới: {new_price:,}đ ({len(items)} user)")
         except Exception as e:
-            print(f"❌ Lỗi quét {item['url']}: {e}")
+            print(f"❌ Lỗi quét {url}: {e}")
+            continue
 
-def _is_deal_seen(deal_url: str) -> bool:
-    seen = supabase.table("seen_deals").select("deal_url").eq("deal_url", deal_url).execute().data
+        for item in items:
+            try:
+                user_id = item.get("user_id")
+                old_price = item["current_price"]
+                lowest = item["lowest_price"] or new_price
+                highest = item["highest_price"] or new_price
+
+                if old_price != new_price:
+                    supabase.table("price_history").insert({"product_id": item["id"], "price": new_price}).execute()
+                    if old_price and new_price < old_price:
+                        diff = old_price - new_price
+                        is_low = new_price <= lowest
+                        embed = {
+                            "title": f"{'🔥 CHẠM ĐÁY LỊCH SỬ!' if is_low else '📉 KÈO GIẢM GIÁ!'} {data['title']}",
+                            "url": url,
+                            "color": 15548997 if is_low else 5763719,
+                            "fields": [
+                                {"name": "💰 Giá mới", "value": f"**{new_price:,}đ**", "inline": True},
+                                {"name": "🏷️ Giá cũ", "value": f"~~{old_price:,}đ~~ (-{diff:,}đ)", "inline": True},
+                                {"name": "📊 Đáy lịch sử", "value": f"{min(lowest, new_price):,}đ", "inline": True},
+                            ]
+                        }
+                        if data["image_url"]:
+                            embed["thumbnail"] = {"url": data["image_url"]}
+                        send_discord_for_user(user_id, embed)
+
+                supabase.table("products").update({
+                    "title": data["title"] or item["title"],
+                    "image_url": data["image_url"] or item["image_url"],
+                    "current_price": new_price,
+                    "lowest_price": min(lowest, new_price),
+                    "highest_price": max(highest, new_price),
+                    "last_checked_at": datetime.now(timezone.utc).isoformat()
+                }).eq("id", item["id"]).execute()
+
+                # Kiểm tra ngưỡng giá mục tiêu trong bảng alerts
+                alerts = (
+                    supabase.table("alerts")
+                    .select("*")
+                    .eq("product_id", item["id"])
+                    .eq("is_triggered", False)
+                    .execute()
+                    .data
+                )
+                for alert in alerts:
+                    target_price = alert.get("target_price")
+                    if target_price is not None and new_price <= target_price:
+                        saved = target_price - new_price
+                        target_embed = {
+                            "title": f"🎯 CHẠM GIÁ MỤC TIÊU! {data['title']}",
+                            "url": url,
+                            "color": 16753920,
+                            "fields": [
+                                {"name": "💰 Giá hiện tại", "value": f"**{new_price:,}đ**", "inline": True},
+                                {"name": "🎯 Giá mục tiêu", "value": f"{target_price:,}đ", "inline": True},
+                                {"name": "🔥 Rẻ hơn mục tiêu", "value": f"-{saved:,}đ" if saved > 0 else "Đúng giá mục tiêu", "inline": True},
+                                {"name": "📊 Đáy lịch sử", "value": f"{min(lowest, new_price):,}đ", "inline": True},
+                            ],
+                        }
+                        if data["image_url"]:
+                            target_embed["thumbnail"] = {"url": data["image_url"]}
+                        send_discord_for_user(alert.get("user_id") or user_id, target_embed)
+                        supabase.table("alerts").update({"is_triggered": True}).eq("id", alert["id"]).execute()
+                        print(f"🎯 Đã chạm giá mục tiêu ({target_price:,}đ) cho {data['title']}")
+            except Exception as e:
+                print(f"❌ Lỗi cập nhật {url} (item {item.get('id')}): {e}")
+
+def _scoped_deal_key(deal_url: str, user_id: str | None = None) -> str:
+    return f"{user_id}_{deal_url}" if user_id else deal_url
+
+
+def _is_deal_seen(deal_url: str, user_id: str | None = None) -> bool:
+    key = _scoped_deal_key(deal_url, user_id)
+    seen = supabase.table("seen_deals").select("deal_url").eq("deal_url", key).execute().data
     return bool(seen)
 
 
@@ -286,8 +329,10 @@ def _record_seen_deal(
     discount_percent: int | None = None,
     source: str | None = None,
     image_url: str | None = None,
+    user_id: str | None = None,
 ):
-    payload: dict = {"deal_url": deal_url}
+    key = _scoped_deal_key(deal_url, user_id)
+    payload: dict = {"deal_url": key}
     if title:
         payload["title"] = title
     if price is not None:
@@ -305,7 +350,7 @@ def _record_seen_deal(
         supabase.table("seen_deals").insert(payload).execute()
     except Exception:
         # Fallback khi bảng seen_deals chỉ có cột deal_url tối giản
-        supabase.table("seen_deals").insert({"deal_url": deal_url}).execute()
+        supabase.table("seen_deals").insert({"deal_url": key}).execute()
 
 
 def scrape_deals_from_page(page, url: str) -> list[dict]:
@@ -389,11 +434,13 @@ def scrape_deals_from_page(page, url: str) -> list[dict]:
 
 
 def run_hunt_sources(page):
-    """Luồng 2: Quét các nguồn săn kèo được bật trong bảng hunt_sources"""
+    """Luồng 2: Quét các nguồn săn kèo được bật trong bảng hunt_sources (có cache theo URL)"""
     sources = supabase.table("hunt_sources").select("*").execute().data
     print(f"\n=== [2] NGUỒN SĂN KÈO ({len(sources)} nguồn) ===")
+    scraped_cache: dict[str, list[dict]] = {}
 
     for src in sources:
+        user_id = src.get("user_id")
         name = src.get("name") or src.get("url") or "Nguồn săn"
         source_type = src.get("source_type") or "custom_web"
         is_active = bool(src.get("is_active"))
@@ -416,7 +463,7 @@ def run_hunt_sources(page):
                     if not list_id or not subject or price <= 0:
                         continue
                     deal_url = f"https://www.chotot.com/{list_id}.htm"
-                    if _is_deal_seen(deal_url):
+                    if _is_deal_seen(deal_url, user_id):
                         continue
 
                     image_url = ad.get("image")
@@ -426,6 +473,7 @@ def run_hunt_sources(page):
                         price=price,
                         source=name,
                         image_url=image_url,
+                        user_id=user_id,
                     )
                     embed = {
                         "title": f"📢 CHỢ TỐT MỚI: {subject}",
@@ -438,7 +486,7 @@ def run_hunt_sources(page):
                     }
                     if image_url:
                         embed["thumbnail"] = {"url": image_url}
-                    send_discord_embed(embed)
+                    send_discord_for_user(user_id, embed)
             except Exception as e:
                 print(f"❌ Lỗi quét Chợ Tốt đại trà: {e}")
             continue
@@ -448,12 +496,14 @@ def run_hunt_sources(page):
 
         print(f"🌐 Đang quét '{name}' (Giảm >= {min_discount}%): {url}")
         try:
-            deals = scrape_deals_from_page(page, url)
+            if url not in scraped_cache:
+                scraped_cache[url] = scrape_deals_from_page(page, url)
+            deals = scraped_cache[url]
             matched = 0
             for deal in deals:
                 if deal["discount_percent"] < min_discount:
                     continue
-                if _is_deal_seen(deal["deal_url"]):
+                if _is_deal_seen(deal["deal_url"], user_id):
                     continue
 
                 matched += 1
@@ -465,6 +515,7 @@ def run_hunt_sources(page):
                     discount_percent=deal["discount_percent"],
                     source=name,
                     image_url=deal["image_url"],
+                    user_id=user_id,
                 )
                 print(f"🔥 Kèo -{deal['discount_percent']}%: {deal['title']} | {deal['price']:,}đ")
 
@@ -484,7 +535,7 @@ def run_hunt_sources(page):
                 }
                 if deal["image_url"]:
                     embed["thumbnail"] = {"url": deal["image_url"]}
-                send_discord_embed(embed)
+                send_discord_for_user(user_id, embed)
             print(f"✅ '{name}': quét {len(deals)} thẻ, bắt được {matched} kèo mới.")
         except Exception as e:
             print(f"❌ Lỗi quét nguồn '{name}': {e}")
@@ -496,6 +547,7 @@ def run_radar(page):
     print(f"\n=== [3] RADAR QUÉT TỪ KHÓA ({len(keywords)} từ khóa) ===")
 
     for kw in keywords:
+        user_id = kw.get("user_id")
         q = kw["keyword"]
         max_p = kw["max_price"]
         src = (kw.get("source") or "chotot").lower()
@@ -514,7 +566,7 @@ def run_radar(page):
 
                     if max_p and (price <= 0 or price > max_p):
                         continue
-                    if _is_deal_seen(deal_url):
+                    if _is_deal_seen(deal_url, user_id):
                         continue
 
                     image_url = ad.get("image")
@@ -524,6 +576,7 @@ def run_radar(page):
                         price=price,
                         source="Chợ Tốt",
                         image_url=image_url,
+                        user_id=user_id,
                     )
                     print(f"🎯 Kèo Chợ Tốt [{q}]: {subject} - {price:,}đ")
 
@@ -539,7 +592,7 @@ def run_radar(page):
                     }
                     if image_url:
                         embed["thumbnail"] = {"url": image_url}
-                    send_discord_embed(embed)
+                    send_discord_for_user(user_id, embed)
             except Exception as e:
                 print(f"❌ Lỗi Radar Chợ Tốt '{q}': {e}")
 
@@ -551,7 +604,7 @@ def run_radar(page):
                     price = deal["price"]
                     if max_p and price > max_p:
                         continue
-                    if _is_deal_seen(deal["deal_url"]):
+                    if _is_deal_seen(deal["deal_url"], user_id):
                         continue
 
                     _record_seen_deal(
@@ -562,6 +615,7 @@ def run_radar(page):
                         discount_percent=deal["discount_percent"],
                         source="TGDĐ / ĐMX",
                         image_url=deal["image_url"],
+                        user_id=user_id,
                     )
                     print(f"🎯 Kèo Web [{q}]: {deal['title']} - {price:,}đ")
 
@@ -576,12 +630,13 @@ def run_radar(page):
                     }
                     if deal["image_url"]:
                         embed["thumbnail"] = {"url": deal["image_url"]}
-                    send_discord_embed(embed)
+                    send_discord_for_user(user_id, embed)
             except Exception as e:
                 print(f"❌ Lỗi Radar Web '{q}': {e}")
 
 
 def main():
+    load_user_webhooks()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(

@@ -1,5 +1,6 @@
 export interface Product {
   id: string;
+  user_id?: string | null;
   source: string | null;
   category: string | null;
   title: string | null;
@@ -22,6 +23,7 @@ export interface PriceHistoryPoint {
 
 export interface AlertItem {
   id: string;
+  user_id?: string | null;
   product_id: string;
   target_price: number;
   is_triggered: boolean;
@@ -32,6 +34,7 @@ export type RadarSource = 'chotot' | 'tgdd_flashsale' | 'all';
 
 export interface RadarKeyword {
   id: string;
+  user_id?: string | null;
   keyword: string;
   max_price: number | null;
   source: RadarSource | string;
@@ -47,6 +50,7 @@ export type HuntSourceType =
 
 export interface HuntSource {
   id: string;
+  user_id?: string | null;
   name: string;
   source_type: HuntSourceType | string;
   url: string;
@@ -64,4 +68,10 @@ export interface SeenDeal {
   discount_percent?: number | null;
   source?: string | null;
   image_url?: string | null;
+}
+
+export interface UserSettings {
+  user_id: string;
+  discord_webhook_url: string | null;
+  updated_at?: string | null;
 }

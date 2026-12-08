@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import {
   Activity,
   AlertTriangle,
@@ -11,6 +12,10 @@ import {
   Globe,
   Link2,
   Loader2,
+  Lock,
+  LogIn,
+  LogOut,
+  Mail,
   Package,
   Percent,
   Plus,
@@ -22,6 +27,8 @@ import {
   Target,
   Trash2,
   TrendingDown,
+  UserPlus,
+  Webhook,
   X,
   Zap,
 } from 'lucide-react';
@@ -44,10 +51,36 @@ import type {
   RadarKeyword,
   RadarSource,
   SeenDeal,
+  UserSettings,
 } from './types';
 
 type ActiveTab = 'sources' | 'products' | 'radar' | 'deals';
 type SyncState = 'idle' | 'syncing' | 'connected' | 'unconfigured' | 'error';
+type AuthMode = 'login' | 'register';
+
+const DEFAULT_HUNT_SOURCES = [
+  {
+    name: 'Chợ Tốt - Quét đại trà Hà Nội',
+    source_type: 'chotot_auto',
+    url: 'https://www.chotot.com',
+    min_discount: 0,
+    is_active: false,
+  },
+  {
+    name: 'TGDĐ - Flash Sale & Máy đổi trả',
+    source_type: 'tgdd_flashsale',
+    url: 'https://www.thegioididong.com/flashsale',
+    min_discount: 40,
+    is_active: true,
+  },
+  {
+    name: 'CellphoneS - Xả kho & Khuyến mãi',
+    source_type: 'cellphones_sale',
+    url: 'https://cellphones.com.vn/khuyen-mai',
+    min_discount: 40,
+    is_active: true,
+  },
+];
 
 const formatVND = (price: number | null | undefined): string => {
   if (price === null || price === undefined || Number.isNaN(price)) return '—';
@@ -77,6 +110,14 @@ const extractDomain = (rawUrl: string): string => {
   }
 };
 
+const parseScopedDealUrl = (rawDealUrl: string): { ownerId: string | null; cleanUrl: string } => {
+  const match = rawDealUrl.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(.+)$/i);
+  if (match) {
+    return { ownerId: match[1], cleanUrl: match[2] };
+  }
+  return { ownerId: null, cleanUrl: rawDealUrl };
+};
+
 const formatDealTitleFallback = (dealUrl: string): string => {
   try {
     const parsed = new URL(dealUrl);
@@ -88,6 +129,16 @@ const formatDealTitleFallback = (dealUrl: string): string => {
 };
 
 export function App() {
+  // Auth states
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('sources');
   const [syncState, setSyncState] = useState<SyncState>(
     isSupabaseConfigured ? 'idle' : 'unconfigured',
@@ -102,20 +153,26 @@ export function App() {
   const [keywords, setKeywords] = useState<RadarKeyword[]>([]);
   const [seenDeals, setSeenDeals] = useState<SeenDeal[]>([]);
 
-  // Form states - Tab 1: Hunt Sources (hunt_sources)
+  // Webhook Modal states
+  const [webhookModalOpen, setWebhookModalOpen] = useState(false);
+  const [discordWebhookUrl, setDiscordWebhookUrl] = useState('');
+  const [savedWebhookUrl, setSavedWebhookUrl] = useState('');
+  const [savingWebhook, setSavingWebhook] = useState(false);
+
+  // Form states - Tab 1: Hunt Sources
   const [sourceName, setSourceName] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceMinDiscount, setSourceMinDiscount] = useState('40');
   const [submittingSource, setSubmittingSource] = useState(false);
 
-  // Form states - Tab 2: Canh Link (products + alerts)
+  // Form states - Tab 2: Canh Link
   const [newUrl, setNewUrl] = useState('');
   const [newProductTargetPrice, setNewProductTargetPrice] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
   const [targetInputs, setTargetInputs] = useState<Record<string, string>>({});
   const [savingTargetId, setSavingTargetId] = useState<string | null>(null);
 
-  // Form states - Tab 3: Radar Từ Khóa (radar_keywords)
+  // Form states - Tab 3: Radar Từ Khóa
   const [newKeyword, setNewKeyword] = useState('');
   const [newMaxPrice, setNewMaxPrice] = useState('');
   const [newSource, setNewSource] = useState<RadarSource>('chotot');
@@ -127,18 +184,66 @@ export function App() {
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const detectedDomain = useMemo(() => extractDomain(newUrl), [newUrl]);
+  const currentUserId = session?.user?.id ?? null;
+
+  const seedDefaultHuntSources = useCallback(async (userId: string) => {
+    if (!supabase) return [];
+    const seedKey = `seeded_sources_${userId}`;
+    if (localStorage.getItem(seedKey)) return [];
+
+    const payload = DEFAULT_HUNT_SOURCES.map((item) => ({
+      ...item,
+      user_id: userId,
+    }));
+    const { data, error } = await supabase
+      .from('hunt_sources')
+      .insert(payload)
+      .select();
+
+    if (!error) {
+      localStorage.setItem(seedKey, '1');
+      return (data ?? []) as HuntSource[];
+    }
+    return [];
+  }, []);
+
+  // Listen to Supabase Auth session
+  useEffect(() => {
+    if (!supabase || !isSupabaseConfigured) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+      subscription.subscription.unsubscribe();
+    };
+  }, []);
 
   const fetchAllData = useCallback(async () => {
     if (!supabase || !isSupabaseConfigured) {
       setSyncState('unconfigured');
       return;
     }
+    if (!currentUserId) return;
 
     setSyncState('syncing');
     setErrorMsg(null);
 
     try {
-      const [sourcesRes, productsRes, alertsRes, keywordsRes, dealsRes] =
+      const [sourcesRes, productsRes, alertsRes, keywordsRes, dealsRes, settingsRes] =
         await Promise.all([
           supabase
             .from('hunt_sources')
@@ -160,7 +265,12 @@ export function App() {
             .from('seen_deals')
             .select('*')
             .order('created_at', { ascending: false })
-            .limit(100),
+            .limit(120),
+          supabase
+            .from('user_settings')
+            .select('*')
+            .eq('user_id', currentUserId)
+            .maybeSingle(),
         ]);
 
       if (sourcesRes.error) throw sourcesRes.error;
@@ -169,11 +279,21 @@ export function App() {
       if (keywordsRes.error) throw keywordsRes.error;
       if (dealsRes.error) throw dealsRes.error;
 
-      const sourceList = (sourcesRes.data ?? []) as HuntSource[];
+      let sourceList = (sourcesRes.data ?? []) as HuntSource[];
+      if (sourceList.length === 0) {
+        const seeded = await seedDefaultHuntSources(currentUserId);
+        if (seeded.length > 0) {
+          sourceList = seeded;
+        }
+      }
+
       const productList = (productsRes.data ?? []) as Product[];
       const alertList = (alertsRes.data ?? []) as AlertItem[];
       const keywordList = (keywordsRes.data ?? []) as RadarKeyword[];
-      const dealList = (dealsRes.data ?? []) as SeenDeal[];
+      const dealList = ((dealsRes.data ?? []) as SeenDeal[]).filter((d) => {
+        const { ownerId } = parseScopedDealUrl(d.deal_url);
+        return ownerId === null || ownerId === currentUserId;
+      });
 
       const alertMap: Record<string, AlertItem> = {};
       const inputMap: Record<string, string> = {};
@@ -183,6 +303,11 @@ export function App() {
           inputMap[alert.product_id] = String(alert.target_price);
         }
       }
+
+      const settings = settingsRes.data as UserSettings | null;
+      const webhookVal = settings?.discord_webhook_url ?? '';
+      setDiscordWebhookUrl(webhookVal);
+      setSavedWebhookUrl(webhookVal);
 
       setHuntSources(sourceList);
       setProducts(productList);
@@ -198,16 +323,102 @@ export function App() {
       setErrorMsg(message);
       setSyncState('error');
     }
-  }, []);
+  }, [currentUserId, seedDefaultHuntSources]);
 
   useEffect(() => {
-    fetchAllData();
-  }, [fetchAllData]);
+    if (currentUserId) {
+      fetchAllData();
+    } else {
+      setHuntSources([]);
+      setProducts([]);
+      setAlertsByProduct({});
+      setKeywords([]);
+      setSeenDeals([]);
+      setDiscordWebhookUrl('');
+      setSavedWebhookUrl('');
+    }
+  }, [currentUserId, fetchAllData]);
+
+  // Auth handlers
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+
+    setAuthSubmitting(true);
+    setAuthError(null);
+    setAuthMessage(null);
+
+    try {
+      if (authMode === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+
+        if (data.user && data.session) {
+          await seedDefaultHuntSources(data.user.id);
+        } else {
+          setAuthMessage(
+            'Đăng ký thành công! Nếu Supabase bật xác thực email, vui lòng kiểm tra hộp thư để kích hoạt rồi đăng nhập.',
+          );
+          setAuthMode('login');
+        }
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Đăng nhập / Đăng ký thất bại',
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+  };
+
+  // Save personal Discord Webhook
+  const handleSaveWebhook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase || !currentUserId) return;
+
+    setSavingWebhook(true);
+    setErrorMsg(null);
+    try {
+      const cleaned = discordWebhookUrl.trim() || null;
+      const { error } = await supabase.from('user_settings').upsert(
+        {
+          user_id: currentUserId,
+          discord_webhook_url: cleaned,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' },
+      );
+
+      if (error) throw error;
+      setSavedWebhookUrl(cleaned ?? '');
+      setWebhookModalOpen(false);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể lưu Webhook Discord',
+      );
+    } finally {
+      setSavingWebhook(false);
+    }
+  };
 
   // Tab 1: Hunt Sources
   const handleAddSource = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !sourceName.trim() || !sourceUrl.trim()) return;
+    if (!supabase || !currentUserId || !sourceName.trim() || !sourceUrl.trim()) return;
 
     const normalizedUrl = sourceUrl.trim().match(/^https?:\/\//i)
       ? sourceUrl.trim()
@@ -223,6 +434,7 @@ export function App() {
       const { data, error } = await supabase
         .from('hunt_sources')
         .insert({
+          user_id: currentUserId,
           name: sourceName.trim(),
           url: normalizedUrl,
           source_type: 'custom_web',
@@ -285,7 +497,7 @@ export function App() {
   // Tab 2: Add product URL + optional target price
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !newUrl.trim()) return;
+    if (!supabase || !currentUserId || !newUrl.trim()) return;
 
     const normalizedUrl = newUrl.trim().match(/^https?:\/\//i)
       ? newUrl.trim()
@@ -300,6 +512,7 @@ export function App() {
       const { data, error } = await supabase
         .from('products')
         .insert({
+          user_id: currentUserId,
           url: normalizedUrl,
           source: domain,
           title: 'Đang chờ quét giá...',
@@ -317,6 +530,7 @@ export function App() {
           const { data: alertData, error: alertErr } = await supabase
             .from('alerts')
             .insert({
+              user_id: currentUserId,
               product_id: addedProduct.id,
               target_price: numericTarget,
               is_triggered: false,
@@ -384,7 +598,7 @@ export function App() {
 
   // Target Price (alerts table)
   const handleSaveTargetPrice = async (productId: string) => {
-    if (!supabase) return;
+    if (!supabase || !currentUserId) return;
     const raw = (targetInputs[productId] ?? '').replace(/[^\d]/g, '');
     const numericTarget = Number(raw);
     if (!raw || Number.isNaN(numericTarget) || numericTarget <= 0) {
@@ -418,6 +632,7 @@ export function App() {
         const { data, error } = await supabase
           .from('alerts')
           .insert({
+            user_id: currentUserId,
             product_id: productId,
             target_price: numericTarget,
             is_triggered: false,
@@ -500,7 +715,7 @@ export function App() {
   // Tab 3: Radar Keywords
   const handleAddKeyword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !newKeyword.trim()) return;
+    if (!supabase || !currentUserId || !newKeyword.trim()) return;
 
     const cleanMax = newMaxPrice.replace(/[^\d]/g, '');
     const parsedMax = cleanMax ? Number(cleanMax) : null;
@@ -511,6 +726,7 @@ export function App() {
       const { data, error } = await supabase
         .from('radar_keywords')
         .insert({
+          user_id: currentUserId,
           keyword: newKeyword.trim(),
           max_price: parsedMax,
           source: newSource,
@@ -586,6 +802,157 @@ export function App() {
     [priceHistory],
   );
 
+  // Loading Splash
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#070b14] text-slate-200">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-8 w-8 animate-spin text-cyan-400" />
+          <p className="text-sm text-slate-400">Đang kiểm tra phiên đăng nhập...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Auth Screen (Login / Register)
+  if (!session) {
+    return (
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#070b14] p-4 text-slate-100">
+        <div className="pointer-events-none fixed inset-0 overflow-hidden">
+          <div className="absolute -top-40 -left-32 h-96 w-96 rounded-full bg-cyan-500/20 blur-[120px]" />
+          <div className="absolute top-1/3 -right-32 h-[28rem] w-[28rem] rounded-full bg-indigo-600/20 blur-[140px]" />
+          <div className="absolute -bottom-40 left-1/3 h-96 w-96 rounded-full bg-fuchsia-500/15 blur-[130px]" />
+        </div>
+
+        <div className="relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-br from-cyan-500/40 via-indigo-500/40 to-fuchsia-500/40 p-[1px] shadow-2xl shadow-cyan-950/40">
+          <div className="rounded-[23px] bg-[#0b1120]/90 p-6 backdrop-blur-2xl sm:p-8">
+            <div className="mb-6 flex flex-col items-center text-center">
+              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 via-indigo-500 to-fuchsia-500 p-[1px]">
+                <div className="flex h-full w-full items-center justify-center rounded-[15px] bg-[#070b14]">
+                  <Zap className="h-7 w-7 text-cyan-400" />
+                </div>
+              </div>
+              <h1 className="bg-gradient-to-r from-cyan-300 via-indigo-200 to-fuchsia-300 bg-clip-text text-2xl font-bold text-transparent">
+                Deal Hunter 24/7
+              </h1>
+              <p className="mt-1 text-xs text-slate-400">
+                Đăng nhập để quản lý nguồn săn &amp; Webhook Discord riêng
+              </p>
+            </div>
+
+            {!isSupabaseConfigured && (
+              <div className="mb-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                Chưa cấu hình <code>VITE_SUPABASE_ANON_KEY</code> trong <code>.env</code>.
+              </div>
+            )}
+
+            <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl border border-white/10 bg-white/[0.04] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setAuthError(null);
+                  setAuthMessage(null);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+                  authMode === 'login'
+                    ? 'bg-gradient-to-r from-cyan-500/30 to-indigo-500/30 text-white ring-1 ring-cyan-400/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Đăng nhập</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setAuthError(null);
+                  setAuthMessage(null);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+                  authMode === 'register'
+                    ? 'bg-gradient-to-r from-indigo-500/30 to-fuchsia-500/30 text-white ring-1 ring-fuchsia-400/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>Tạo tài khoản mới</span>
+              </button>
+            </div>
+
+            {authError && (
+              <div className="mb-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                {authError}
+              </div>
+            )}
+
+            {authMessage && (
+              <div className="mb-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+                {authMessage}
+              </div>
+            )}
+
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Email
+                </label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-cyan-400" />
+                  <input
+                    type="email"
+                    required
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-2xl border border-white/10 bg-white/[0.05] py-3 pr-4 pl-10 text-sm text-white placeholder-slate-500 outline-none focus:border-cyan-400/50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Mật khẩu
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-indigo-400" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="Tối thiểu 6 ký tự"
+                    className="w-full rounded-2xl border border-white/10 bg-white/[0.05] py-3 pr-4 pl-10 text-sm text-white placeholder-slate-500 outline-none focus:border-indigo-400/50"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authSubmitting || !isSupabaseConfigured}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-500 via-indigo-500 to-fuchsia-500 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110 disabled:opacity-50"
+              >
+                {authSubmitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : authMode === 'login' ? (
+                  <LogIn className="h-4 w-4" />
+                ) : (
+                  <UserPlus className="h-4 w-4" />
+                )}
+                <span>
+                  {authMode === 'login' ? 'Đăng nhập ngay' : 'Đăng ký tài khoản'}
+                </span>
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-[#070b14] text-slate-100">
       {/* Ambient background glow orbs */}
@@ -598,7 +965,7 @@ export function App() {
       <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
         {/* Header */}
         <header className="mb-8 rounded-3xl bg-gradient-to-r from-cyan-500/30 via-indigo-500/30 to-fuchsia-500/30 p-[1px] shadow-2xl shadow-cyan-950/30">
-          <div className="flex flex-col gap-4 rounded-[23px] bg-[#0b1120]/80 px-5 py-4 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-7">
+          <div className="flex flex-col gap-4 rounded-[23px] bg-[#0b1120]/80 px-5 py-4 backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between lg:px-7">
             <div className="flex items-center gap-3.5">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 via-indigo-500 to-fuchsia-500 p-[1px] shadow-lg shadow-cyan-500/20">
                 <div className="flex h-full w-full items-center justify-center rounded-[15px] bg-[#070b14]">
@@ -610,21 +977,19 @@ export function App() {
                   Deal Hunter 24/7
                 </h1>
                 <p className="text-xs text-slate-400 sm:text-sm">
-                  Điều khiển công tắc nguồn săn, canh link &amp; radar đa sàn
+                  Multi-User • Canh link, công tắc nguồn săn &amp; Webhook riêng
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <div
                 className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-md ${
                   syncState === 'connected'
                     ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
                     : syncState === 'syncing'
                       ? 'border-cyan-400/30 bg-cyan-500/10 text-cyan-300'
-                      : syncState === 'unconfigured'
-                        ? 'border-amber-400/30 bg-amber-500/10 text-amber-300'
-                        : 'border-rose-400/30 bg-rose-500/10 text-rose-300'
+                      : 'border-rose-400/30 bg-rose-500/10 text-rose-300'
                 }`}
               >
                 <span
@@ -633,24 +998,36 @@ export function App() {
                       ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
                       : syncState === 'syncing'
                         ? 'animate-pulse bg-cyan-400'
-                        : syncState === 'unconfigured'
-                          ? 'bg-amber-400'
-                          : 'bg-rose-400'
+                        : 'bg-rose-400'
                   }`}
                 />
                 <span>
-                  {syncState === 'connected' && 'Supabase: Đã đồng bộ'}
+                  {syncState === 'connected' && 'Đã đồng bộ'}
                   {syncState === 'syncing' && 'Đang đồng bộ...'}
-                  {syncState === 'unconfigured' && 'Supabase: Chưa có Key'}
-                  {syncState === 'error' && 'Supabase: Lỗi kết nối'}
-                  {syncState === 'idle' && 'Supabase: Sẵn sàng'}
+                  {syncState === 'error' && 'Lỗi kết nối'}
+                  {syncState === 'idle' && 'Sẵn sàng'}
                 </span>
               </div>
 
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-200 backdrop-blur-md">
-                <BellRing className="h-3.5 w-3.5 text-indigo-300" />
-                <span>Discord Bot: 24/7</span>
+              {/* User email badge */}
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs text-slate-200">
+                <Mail className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="max-w-[160px] truncate">{session.user.email}</span>
               </div>
+
+              {/* Personal Discord Webhook Modal Button */}
+              <button
+                type="button"
+                onClick={() => setWebhookModalOpen(true)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                  savedWebhookUrl
+                    ? 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                    : 'border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                }`}
+              >
+                <Webhook className="h-3.5 w-3.5" />
+                <span>{savedWebhookUrl ? 'Webhook: Đã cài' : 'Cài đặt Webhook'}</span>
+              </button>
 
               <button
                 type="button"
@@ -662,6 +1039,15 @@ export function App() {
                   className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
                 />
                 <span>Làm mới</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-3.5 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Đăng xuất</span>
               </button>
             </div>
           </div>
@@ -793,7 +1179,6 @@ export function App() {
         {/* TAB 1: CÔNG TẮC NGUỒN SĂN & THÊM WEB TÌM KIẾM (hunt_sources) */}
         {activeTab === 'sources' && (
           <div className="space-y-6">
-            {/* Form Thêm Web Tìm Kiếm Mới */}
             <form
               onSubmit={handleAddSource}
               className="rounded-3xl bg-gradient-to-r from-emerald-500/25 via-cyan-500/25 to-indigo-500/25 p-[1px]"
@@ -867,12 +1252,11 @@ export function App() {
               </div>
             </form>
 
-            {/* Danh sách công tắc nguồn săn */}
             {huntSources.length === 0 ? (
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-12 text-center backdrop-blur-xl">
                 <Power className="mx-auto mb-3 h-10 w-10 text-slate-500" />
                 <p className="text-base font-medium text-slate-300">
-                  Chưa có nguồn săn kèo nào trong bảng hunt_sources
+                  Chưa có nguồn săn kèo nào cho tài khoản này
                 </p>
               </div>
             ) : (
@@ -916,7 +1300,6 @@ export function App() {
                               </h3>
                             </div>
 
-                            {/* Big clear Toggle Switch */}
                             <button
                               type="button"
                               role="switch"
@@ -984,7 +1367,6 @@ export function App() {
         {/* TAB 2: CANH LINK SẢN PHẨM CỤ THỂ (products + alerts) */}
         {activeTab === 'products' && (
           <div className="space-y-6">
-            {/* Add URL + optional Target Price Form */}
             <form
               onSubmit={handleAddProduct}
               className="rounded-3xl bg-gradient-to-r from-cyan-500/25 via-indigo-500/25 to-fuchsia-500/25 p-[1px]"
@@ -1036,7 +1418,6 @@ export function App() {
               </div>
             </form>
 
-            {/* Products Grid */}
             {products.length === 0 ? (
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-12 text-center backdrop-blur-xl">
                 <Package className="mx-auto mb-3 h-10 w-10 text-slate-500" />
@@ -1418,10 +1799,11 @@ export function App() {
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {seenDeals.map((deal) => {
+                  const { cleanUrl } = parseScopedDealUrl(deal.deal_url);
                   const domainLabel =
-                    deal.source || extractDomain(deal.deal_url) || 'Deal';
+                    deal.source || extractDomain(cleanUrl) || 'Deal';
                   const displayTitle =
-                    deal.title || formatDealTitleFallback(deal.deal_url);
+                    deal.title || formatDealTitleFallback(cleanUrl);
                   const hasDiscount =
                     typeof deal.discount_percent === 'number' &&
                     deal.discount_percent > 0;
@@ -1473,7 +1855,7 @@ export function App() {
                                 </div>
                               ) : (
                                 <p className="mt-1.5 truncate text-xs text-slate-400">
-                                  {deal.deal_url}
+                                  {cleanUrl}
                                 </p>
                               )}
                             </div>
@@ -1487,7 +1869,7 @@ export function App() {
                           </span>
 
                           <a
-                            href={deal.deal_url}
+                            href={cleanUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-md shadow-rose-500/20 transition hover:brightness-110"
@@ -1505,6 +1887,70 @@ export function App() {
           </div>
         )}
       </div>
+
+      {/* Personal Discord Webhook Modal */}
+      {webhookModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+          onClick={() => setWebhookModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl bg-gradient-to-br from-indigo-500/40 via-cyan-500/40 to-fuchsia-500/40 p-[1px] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <form
+              onSubmit={handleSaveWebhook}
+              className="rounded-[23px] bg-[#0b1120]/95 p-6 backdrop-blur-2xl"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-base font-bold text-white">
+                  <BellRing className="h-5 w-5 text-indigo-400" />
+                  <span>Cài đặt Webhook Discord cá nhân</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWebhookModalOpen(false)}
+                  className="rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p className="mb-4 text-xs text-slate-400">
+                Dán URL Webhook Discord kênh riêng của bạn. Bot sẽ chỉ gửi thông báo giảm giá,
+                chạm mục tiêu và kèo Radar của tài khoản{' '}
+                <strong className="text-cyan-300">{session.user.email}</strong> về kênh này.
+              </p>
+
+              <input
+                type="url"
+                value={discordWebhookUrl}
+                onChange={(e) => setDiscordWebhookUrl(e.target.value)}
+                placeholder="https://discord.com/api/webhooks/..."
+                className="mb-5 w-full rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-indigo-400/50"
+              />
+
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setWebhookModalOpen(false)}
+                  className="rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-white/10"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingWebhook}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-500 via-cyan-500 to-emerald-500 px-5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 hover:brightness-110 disabled:opacity-50"
+                >
+                  {savingWebhook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Lưu Webhook</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Price History Modal */}
       {chartProduct && (
