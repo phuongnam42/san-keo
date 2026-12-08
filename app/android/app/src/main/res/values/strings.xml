@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Deal Hunter</string>
+    <string name="title_activity_main">Deal Hunter</string>
+    <string name="package_name">com.phuongnam.dealhunter</string>
+    <string name="custom_url_scheme">com.phuongnam.dealhunter</string>
+</resources>
